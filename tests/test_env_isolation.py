@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import config
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +58,75 @@ def test_shell_exported_benchmark_vars_are_cleared_per_test():
         ],
         cwd=PROJECT_ROOT,
         env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_mlflow_tracking_is_pinned_to_a_throwaway_sqlite_db():
+    # Without a reachable MLflow server, tracking/tracing fall back to the
+    # repo-root mlflow.db; tests must use an isolated per-test DB instead.
+    uri = os.environ["MLFLOW_TRACKING_URI"]
+    assert uri.startswith("sqlite:///")
+    assert "/mlflow-test.db" in uri
+    assert str(PROJECT_ROOT / "mlflow.db") not in uri
+
+
+@pytest.mark.parametrize(
+    ("module_name", "setup_name"),
+    [("benchmark.tracking", "setup_mlflow"), ("benchmark.tracing", "setup_tracing")],
+)
+def test_configured_sqlite_tracking_uri_is_used_without_server_probe(
+    monkeypatch, tmp_path, module_name, setup_name
+):
+    import importlib
+
+    import mlflow
+    import requests
+
+    def unreachable(*args, **kwargs):
+        raise AssertionError("must not probe an MLflow server for a sqlite URI")
+
+    monkeypatch.setattr(requests, "get", unreachable)
+    monkeypatch.setattr(mlflow, "set_experiment", lambda name: None)
+    configured = f"sqlite:///{tmp_path / 'configured.db'}"
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", configured)
+
+    setup = getattr(importlib.import_module(module_name), setup_name)
+
+    assert setup() == configured
+
+
+def test_set_tracking_uri_in_one_test_sets_the_mlflow_global():
+    # Helper for the subprocess test below: leaves MLflow's process-global
+    # tracking URI pointing somewhere other than this test's env var.
+    import mlflow
+
+    mlflow.set_tracking_uri("sqlite:///leaked-from-previous-test.db")
+
+
+def test_mlflow_global_tracking_uri_does_not_leak_into_next_test():
+    import mlflow
+
+    assert mlflow.get_tracking_uri() == os.environ["MLFLOW_TRACKING_URI"]
+
+
+def test_mlflow_tracking_uri_is_reset_between_tests():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "tests/test_env_isolation.py::test_set_tracking_uri_in_one_test_sets_the_mlflow_global",
+            "tests/test_env_isolation.py::test_mlflow_global_tracking_uri_does_not_leak_into_next_test",
+        ],
+        cwd=PROJECT_ROOT,
         capture_output=True,
         text=True,
         timeout=300,
