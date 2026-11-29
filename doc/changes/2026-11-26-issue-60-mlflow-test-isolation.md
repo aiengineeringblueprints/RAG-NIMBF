@@ -44,7 +44,10 @@ longer depends on that repair.
 ## Verification
 - `tests/test_corpus_parser_ingestion.py::test_worker_pipeline_runs_parsed_corpus_unchanged`
   failed before the change, passes after.
-- Full suite: 1178 passed.
+- Full suite: 1183 passed (local run, 2026-11-29; DGX Spark unreachable at
+  the time). Repo-root `mlflow.db` mtime unchanged by the run.
+- `test_mlflow_tracking_uri_is_reset_between_tests` fails without the
+  fixture's `mlflow.set_tracking_uri(None)` reset and passes with it.
 
 ## Follow-ups
 - Non-HTTP tracking URIs other than SQLite (`file:`, `postgresql://`, …) are
