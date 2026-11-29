@@ -54,7 +54,8 @@ def isolated_benchmark_env(monkeypatch, tmp_path_factory):
     touches the machine-local ``mlflow.db`` (#60): without a reachable MLflow
     server, ``benchmark/tracking.py`` and ``benchmark/tracing.py`` fall back
     to ``sqlite:///mlflow.db`` in the repo root, whose schema state depends
-    on the host.
+    on the host. MLflow's process-global tracking URI is reset as well, so
+    each test really gets its own database.
     """
     import config
 
@@ -63,6 +64,13 @@ def isolated_benchmark_env(monkeypatch, tmp_path_factory):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("PROMPT_TEMPLATES", "concise")
     mlflow_db = tmp_path_factory.mktemp("mlflow") / "mlflow-test.db"
+    # mlflow.set_tracking_uri() stores a process-global that get_tracking_uri()
+    # prefers over the env var; clear it (this also resets MLflow's tracer
+    # provider) so a URI set by an earlier test, e.g. via setup_tracing(),
+    # cannot leak into this one. Skipped while mlflow is not imported yet
+    # (nothing can have set the global), to keep MLflow-free tests fast.
+    if "mlflow" in sys.modules:
+        sys.modules["mlflow"].set_tracking_uri(None)
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{mlflow_db}")
 
 

@@ -15,12 +15,19 @@ never depend on.
 - `tests/conftest.py`: the autouse `isolated_benchmark_env` fixture now pins
   `MLFLOW_TRACKING_URI` to a throwaway per-test SQLite DB
   (`<tmp>/mlflow-*/mlflow-test.db`), so every MLflow touch lands in an
-  isolated database.
+  isolated database. It also clears MLflow's process-global tracking URI
+  (`mlflow.set_tracking_uri(None)`): `get_tracking_uri()` prefers that global
+  over the env var, so without the reset a URI set by one test (e.g. through
+  `setup_tracing()`) would leak into every later test.
 - `benchmark/tracking.py` / `benchmark/tracing.py`: the "MLflow server
   unreachable → fall back to `sqlite:///mlflow.db`" path no longer overrides
   an explicitly configured SQLite tracking URI.
-- `tests/test_env_isolation.py`: regression test asserting the pinned URI is
-  an isolated `mlflow-test.db` and not the repo-root one.
+- `tests/test_env_isolation.py`: regression tests asserting
+  - the pinned URI is an isolated `mlflow-test.db`, not the repo-root one;
+  - `setup_mlflow()` / `setup_tracing()` return a configured SQLite URI
+    unchanged and never probe an MLflow server for it;
+  - a tracking URI set in one test does not leak into the next (subprocess
+    run of two tests in sequence).
 
 ## Behaviour changes and migration
 None for normal runs. If you previously relied on setting
@@ -40,5 +47,9 @@ longer depends on that repair.
 - Full suite: 1178 passed.
 
 ## Follow-ups
+- Non-HTTP tracking URIs other than SQLite (`file:`, `postgresql://`, …) are
+  still probed over HTTP and replaced by `sqlite:///mlflow.db`; the
+  probe/fallback block is duplicated in `tracking.py` and `tracing.py`.
+  Tracked in #77.
 - Repair/upgrade the repo-root `mlflow.db` schema (back up first; see
   `doc/results-and-mlflow.md`).
