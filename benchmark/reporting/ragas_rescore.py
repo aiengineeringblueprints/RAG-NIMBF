@@ -22,7 +22,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from benchmark.evaluation import EvaluationResult, evaluate_results
+from benchmark.evaluation import (
+    EvaluationResult,
+    critic_kwargs_from_config,
+    evaluate_results,
+)
 from benchmark.reporting.exports import load_json_report
 from config import (
     RAGAS_METRIC_NAMES,
@@ -30,28 +34,6 @@ from config import (
     parse_ragas_metrics,
     validate_benchmark_config,
 )
-
-
-def _critic_kwargs(config: BenchmarkConfig) -> dict:
-    return {
-        "llm_model": config.llm_model,
-        "embedding_model": config.embedding_model,
-        "critic_llm_model": config.eval_critic_llm,
-        "critic_embedding_model": config.eval_critic_embedding,
-        "ollama_base_url": config.ollama_base_url,
-        "ollama_api_key": config.ollama_api_key,
-        "openai_compat_base_url": config.openai_compat_base_url,
-        "openai_compat_api_key": config.openai_compat_api_key,
-        "critic_ollama_base_url": config.eval_critic_ollama_base_url,
-        "critic_ollama_api_key": config.eval_critic_ollama_api_key,
-        "critic_openai_compat_base_url": config.eval_critic_openai_compat_base_url,
-        "critic_openai_compat_api_key": config.eval_critic_openai_compat_api_key,
-        "critic_max_tokens": config.eval_critic_max_tokens,
-        "critic_thinking_control": config.eval_critic_thinking_control,
-        "critic_temperature": config.eval_critic_temperature,
-        "critic_max_workers": config.eval_critic_max_workers,
-        "critic_max_retries": config.eval_critic_max_retries,
-    }
 
 
 def rescore_run(
@@ -76,19 +58,24 @@ def rescore_run(
                 summary["configs"][name] = "already_scored"
                 continue
             samples = result.get("per_sample") or []
-            if not samples or not any(s.get("answer") for s in samples):
+            if not any(s.get("answer") for s in samples):
                 summary["configs"][name] = "no_answers"
                 continue
             evaluation = evaluate(
-                [s["question"] for s in samples],
-                [s["ground_truth"] for s in samples],
-                [s["answer"] for s in samples],
-                [list(s["contexts"]) for s in samples],
-                metric_names=metric_names,
-                **_critic_kwargs(config),
+                [s.get("question") or "" for s in samples],
+                [s.get("ground_truth") or "" for s in samples],
+                [s.get("answer") or "" for s in samples],
+                [list(s.get("contexts") or ()) for s in samples],
+                **{**critic_kwargs_from_config(config), "metric_names": metric_names},
             )
             if evaluation.error:
                 summary["configs"][name] = f"error: {evaluation.error}"
+                continue
+            if len(evaluation.per_sample_scores) != len(samples):
+                summary["configs"][name] = (
+                    f"error: critic returned {len(evaluation.per_sample_scores)} "
+                    f"scores for {len(samples)} samples"
+                )
                 continue
             record = {
                 "config_name": name,
@@ -102,7 +89,7 @@ def rescore_run(
                 "critic_output_tokens": evaluation.critic_output_tokens,
                 "critic_total_tokens": evaluation.critic_total_tokens,
                 "per_sample": [
-                    {"sample_id": s.get("sample_id"), "question": s["question"],
+                    {"sample_id": s.get("sample_id"), "question": s.get("question"),
                      "ragas_scores": scores}
                     for s, scores in zip(samples, evaluation.per_sample_scores)
                 ],

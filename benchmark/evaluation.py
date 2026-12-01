@@ -121,6 +121,35 @@ class EvaluationResult:
     critic_total_tokens: int = 0
 
 
+def critic_kwargs_from_config(config) -> dict:
+    """Map a ``BenchmarkConfig`` onto the model/critic/metric kwargs of
+    :func:`evaluate_results`.
+
+    Shared by the live runner and post-hoc rescoring so both judge with the
+    same critic setup.
+    """
+    return {
+        "llm_model": config.llm_model,
+        "embedding_model": config.embedding_model,
+        "critic_llm_model": config.eval_critic_llm,
+        "critic_embedding_model": config.eval_critic_embedding,
+        "ollama_base_url": config.ollama_base_url,
+        "ollama_api_key": config.ollama_api_key,
+        "openai_compat_base_url": config.openai_compat_base_url,
+        "openai_compat_api_key": config.openai_compat_api_key,
+        "critic_ollama_base_url": config.eval_critic_ollama_base_url,
+        "critic_ollama_api_key": config.eval_critic_ollama_api_key,
+        "critic_openai_compat_base_url": config.eval_critic_openai_compat_base_url,
+        "critic_openai_compat_api_key": config.eval_critic_openai_compat_api_key,
+        "critic_max_tokens": config.eval_critic_max_tokens,
+        "critic_thinking_control": config.eval_critic_thinking_control,
+        "critic_temperature": config.eval_critic_temperature,
+        "critic_max_workers": config.eval_critic_max_workers,
+        "critic_max_retries": config.eval_critic_max_retries,
+        "metric_names": config.ragas_metrics,
+    }
+
+
 @mlflow.trace(name="ragas_evaluation", span_type="func")
 def evaluate_results(
     questions: list[str],

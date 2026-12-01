@@ -28,26 +28,44 @@ Worker resume could not do this because it skips completed configs by name.
     metrics and run dirs without `configs/` exit with code 2; any
     `error:` status exits with code 1. `--label` defaults to the critic
     name with unsafe characters replaced by `_`.
+- `benchmark/evaluation.py`: new `critic_kwargs_from_config(config) -> dict`
+  maps a `BenchmarkConfig` onto the model/critic/metric kwargs of
+  `evaluate_results`. `benchmark/orchestration/runner.py` now uses it instead
+  of its inline 17-kwarg mapping, so live runs and rescoring cannot drift
+  apart when a new `eval_critic_*` knob is added.
+- Rescore guards: a critic result whose per-sample score count differs from
+  the sample count is reported as `error: ...` (no output written), so
+  scores can never be attached to the wrong `sample_id`; missing sample
+  fields are sent as empty strings instead of raising.
+- The manifest is optional for this command (critic from `.env` otherwise),
+  a deliberate exception to ADR-002 for post-hoc reporting passes, matching
+  `scripts/judge_answers.py`. With a `matrix:` only the first combination
+  supplies the critic settings.
 - Docs: new section 4 in `doc/ragas-runtime.md`, pointer in
   `doc/results-and-mlflow.md`, index entries in `doc/00-README.md`.
 
 ## Behaviour changes and migration
-None. Run reports are only read; outputs go to a new `ragas_rescore/`
+None for users. Run reports are only read; outputs go to a new `ragas_rescore/`
 folder inside the run directory. No new config fields or env vars.
 
 ## Verification
-- `tests/test_ragas_rescore.py` (10 tests, fake `evaluate` / fake `rescore`
+- `tests/test_evaluation.py`: `critic_kwargs_from_config` only produces
+  `evaluate_results` parameters and maps critic fields.
+- `tests/test_ragas_rescore.py` (11 tests, fake `evaluate` / fake `rescore`
   at the two seams): stored inputs reach the critic, output layout,
   previous means, per-label resume, sidecar and no-answer skipping, critic
-  errors write nothing, manifest vs `.env` vs flag precedence, unknown
+  errors and score-count mismatches write nothing, manifest vs `.env` vs flag precedence, unknown
   metric rejection, missing `configs/`, exit code on failure.
-- Full suite on the DGX Spark: 1192 passed, 1 failed
+- Full suite on the DGX Spark: 1194 passed, 1 failed
   (`tests/test_storage_cleanup.py::test_results_dir_is_git_ignored`, which
   needs `git check-ignore` and fails only because the synced test copy has
   no `.git`; unrelated).
 - No live critic run yet.
 
 ## Follow-ups
+- Tidy-ups left from review: status values are plain strings (`scored`,
+  `error: ...`); config reports are parsed twice (sidecar check, then
+  `load_json_report`).
 - Log rescore results to MLflow (agreed as a separate step).
 - Rescore configs whose working files were already removed by
   `benchmark.cleanup`, from MLflow's `per_sample_results.csv`.

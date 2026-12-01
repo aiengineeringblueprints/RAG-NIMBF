@@ -268,3 +268,17 @@ def test_cli_rejects_run_dir_without_configs(tmp_path):
         main([str(tmp_path / "missing")], rescore=FakeRescore())
 
     assert exc.value.code == 2
+
+
+def test_rescore_run_flags_score_count_mismatch_as_error(tmp_path):
+    _write_config(tmp_path, _result(
+        "cfg_a", (_sample(0, ("c",)), _sample(1, ("c",)), _sample(2, ("c",))),
+    ))
+
+    summary = rescore_run(
+        tmp_path, _make_config(), label="gemma",
+        metric_names=("faithfulness",), evaluate=FakeEvaluate(),
+    )
+
+    assert summary["configs"]["cfg_a"].startswith("error: critic returned 2 scores for 3 samples")
+    assert not (tmp_path / "ragas_rescore" / "gemma" / "cfg_a.json").exists()

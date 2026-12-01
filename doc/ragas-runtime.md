@@ -130,12 +130,17 @@ python -m benchmark.reporting.ragas_rescore results/runN \
 - **Critic and metrics**: taken from `--manifest` (with `.env` fallback for
   omitted fields), otherwise from `.env` (`EVAL_CRITIC_LLM`, `RAGAS_METRICS`,
   `EVAL_CRITIC_*` endpoints, `EVAL_CRITIC_MAX_WORKERS`). `--critic` and
-  `--metrics` override both. Unknown metric names are rejected.
+  `--metrics` override both. Unknown metric names are rejected. If the
+  manifest has a `matrix:`, only its first combination supplies the critic
+  settings — pin critic and metrics under `settings:`. The manifest is
+  optional here (an exception to ADR-002's manifest-first rule, like
+  `scripts/judge_answers.py`): this is a reporting pass over an existing run,
+  not a new experiment.
 - **Output**: `results/runN/ragas_rescore/<label>/<config>.json` per config
   with `metric_means`, `previous_metric_means` (the RAGAS means stored in the
   run, `null` where they were not computed), `samples_with_valid_scores`,
-  critic token counts, `critic_llm`, and per-sample scores keyed by
-  `sample_id`. `<label>` defaults to the critic name (`:` and `/` become `_`).
+  critic token counts, `critic_llm`, and a `per_sample` list of
+  `{sample_id, question, ragas_scores}` in the run's sample order. `<label>` defaults to the critic name (`:` and `/` become `_`).
   The run's own reports are not modified.
 - **Resume**: configs that already have an output under the same label are
   skipped, so an interrupted rescore continues where it stopped. Use a new
@@ -143,7 +148,9 @@ python -m benchmark.reporting.ragas_rescore results/runN \
 - **Skipped / failed**: configs without stored answers (e.g.
   `benchmark_stage: retrieve`) are listed as `no_answers`. A critic error is
   printed as `error: ...`, writes no output (so the next call retries it),
-  and makes the command exit with code 1.
+  and makes the command exit with code 1; the same applies when the critic
+  returns a different number of per-sample scores than there are samples.
+  Samples with an empty answer are sent as `""`, as in the live run.
 - Not yet logged to MLflow; the files under `ragas_rescore/` are the record.
 - The config reports must still be in `configs/`: once
   `python -m benchmark.cleanup --execute` removed a config's working files,
