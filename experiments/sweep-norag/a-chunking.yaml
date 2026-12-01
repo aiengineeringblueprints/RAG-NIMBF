@@ -1,0 +1,55 @@
+# No-RAGAS sweep, block A: Chunking: chunk size x overlap.
+# Varies ONE factor of experiments/blueprint-regression/current-best.yaml
+# (recursive 2048/64, top-k 10, nomic, hybrid alpha 0.5, query refinement on);
+# the current-best cell is part of every block (run-to-run noise check).
+# RAGAS is off for fast generation; score afterwards with the pinned critic:
+#   python -m benchmark.reporting.ragas_rescore results/Enterprise-RAG/<runN> \
+#     --manifest experiments/sweep-norag/a-chunking.yaml
+# Run each block in its own fresh run directory (config names do not include
+# ragas_enabled, so resume would skip configs already run with RAGAS):
+#   scripts/run_blueprint_rag.sh results/Enterprise-RAG/<runN> \
+#     experiments/sweep-norag/a-chunking.yaml
+# Guide: doc/ragas-runtime.md (section 4)
+experiment_name: blueprint-sweep-norag-chunking
+
+dataset:
+  name: jsonl
+  subset: null
+  path: datasets/blueprint_regression/v1/dev.jsonl
+  sample_size: 500                 # whole dev split: same questions + corpus in every block
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_hybrid_alpha: 0.5
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  enterprise_rag_mcp_query_refinement: true
+  # Critic + metrics are read later by ragas_rescore --manifest.
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true     # no critic calls (gold_doc hit@k, refusal rate)
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_top_k: [10]
+  chunking_strategies: [recursive]
+  chunk_sizes: [1024, 2048]   # varied
+  chunk_overlaps: [64, 128]   # varied
+  prompt_templates: [concise]
+  reranker_models: [null]
