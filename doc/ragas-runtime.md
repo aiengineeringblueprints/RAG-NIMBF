@@ -155,3 +155,30 @@ python -m benchmark.reporting.ragas_rescore results/runN \
 - The config reports must still be in `configs/`: once
   `python -m benchmark.cleanup --execute` removed a config's working files,
   its answers live only in MLflow and that config is not picked up.
+
+### Ready-made no-RAGAS sweep (`experiments/sweep-norag/`)
+
+Five manifests, each varying one factor of
+`experiments/blueprint-regression/current-best.yaml` on the 500 dev questions
+of question set v1, with `ragas_enabled: false` and the critic + metrics
+(`faithfulness`, `answer_correctness`, `context_recall`) pinned for the later
+rescore. The current-best cell is part of every block, so the repeats show
+run-to-run noise.
+
+| Manifest | Varied | Configs |
+|---|---|---|
+| `a-chunking.yaml` | chunk size [1024, 2048] × overlap [64, 128] | 4 |
+| `b-topk.yaml` | `retrieval_top_k` [5, 10, 15] | 3 |
+| `c-hybrid-alpha.yaml` | `retrieval_hybrid_alpha` [0.3, 0.5, 0.7] | 3 |
+| `d-embedding.yaml` | nomic vs `ryanshillington/Qwen3-Embedding-4B` | 2 |
+| `e-refinement.yaml` | `enterprise_rag_mcp_query_refinement` on/off | 2 |
+
+Give every block its own fresh run directory — config names include neither
+the dataset nor `ragas_enabled`, so resuming into a directory that already
+holds a RAGAS run of the same config would skip it.
+
+```bash
+scripts/run_blueprint_rag.sh results/Enterprise-RAG/<runN> experiments/sweep-norag/b-topk.yaml
+python -m benchmark.reporting.ragas_rescore results/Enterprise-RAG/<runN> \
+    --manifest experiments/sweep-norag/b-topk.yaml
+```
