@@ -182,3 +182,33 @@ scripts/run_blueprint_rag.sh results/Enterprise-RAG/<runN> experiments/sweep-nor
 python -m benchmark.reporting.ragas_rescore results/Enterprise-RAG/<runN> \
     --manifest experiments/sweep-norag/b-topk.yaml
 ```
+
+Round-1 results (DGX Spark, 2026-12-01, `results/Enterprise-RAG/sweep-norag-<block>`,
+custom metrics only — no critic): current-best repeated five times varied by
+about ±0.005 in hit@k. Query refinement **off** was the largest gain
+(hit@1 0.500 → 0.544, hit@10 0.942 → 0.972, BERTScore F1 0.67 → 0.75);
+2048-character chunks beat 1024; alpha 0.3 was slightly better and 0.7 worse
+than 0.5; Qwen3-Embedding-4B was better than nomic but took 67 instead of
+29 minutes per config; top-k 15 raised `relevant_sentence_recall` but not
+BERTScore / ROUGE. Answer correctness still needs the rescore.
+
+### Round 2 (`experiments/sweep-norag-r2/`)
+
+Same layout around a new base: current-best with
+`enterprise_rag_mcp_query_refinement: false` (the round-1 winner). The base
+cell is not repeated — its result is round-1 block E, refinement off —
+except in block F as a noise check. Reranker and prompt template are not
+swept: the Blueprint adapter injects only chunker and embedder and answers
+with its own retriever and prompts.
+
+| Manifest | Varied | Configs |
+|---|---|---|
+| `f-alpha-embedding.yaml` | alpha [0.3, 0.5] × nomic vs Qwen3-Embedding-4B | 4 |
+| `g-chunk-size.yaml` | chunk size [3072, 4096] | 2 |
+| `h-topk.yaml` | `retrieval_top_k` [15, 20] | 2 |
+| `i-bm25-alpha.yaml` | alpha [0.0, 0.1, 0.2] (0 = pure BM25) | 3 |
+| `j-similarity.yaml` | `retrieval_strategy: similarity` (dense only) | 1 |
+| `k-no-guardrails.yaml` | `enterprise_rag_mcp_guardrails: false` | 1 |
+
+Block K changes refusal behaviour, so without a critic only refusal rate,
+BERTScore and ROUGE are comparable there.
