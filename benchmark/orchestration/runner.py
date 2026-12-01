@@ -33,7 +33,11 @@ from benchmark.adapters import (
 from benchmark.checkpoint import CheckpointStore, generation_result_from_record
 from benchmark.custom_metrics import CustomMetricsResult, compute_custom_metrics
 from benchmark.dataset_adapters import strip_sentence_label_metadata
-from benchmark.evaluation import EvaluationResult, evaluate_results
+from benchmark.evaluation import (
+    EvaluationResult,
+    critic_kwargs_from_config,
+    evaluate_results,
+)
 from benchmark.lineage.record import build_run_lineage, write_lineage_record
 from benchmark.generation import GenerationResult
 from benchmark.gold_retrieval_metrics import (
@@ -422,24 +426,7 @@ def _run_single_benchmark_impl(
                 questions, ground_truths,
                 [r.answer for r in gen_results],
                 all_contexts,
-                llm_model=config.llm_model,
-                embedding_model=config.embedding_model,
-                critic_llm_model=config.eval_critic_llm,
-                critic_embedding_model=config.eval_critic_embedding,
-                ollama_base_url=config.ollama_base_url,
-                ollama_api_key=config.ollama_api_key,
-                openai_compat_base_url=config.openai_compat_base_url,
-                openai_compat_api_key=config.openai_compat_api_key,
-                critic_ollama_base_url=config.eval_critic_ollama_base_url,
-                critic_ollama_api_key=config.eval_critic_ollama_api_key,
-                critic_openai_compat_base_url=config.eval_critic_openai_compat_base_url,
-                critic_openai_compat_api_key=config.eval_critic_openai_compat_api_key,
-                critic_max_tokens=config.eval_critic_max_tokens,
-                critic_thinking_control=config.eval_critic_thinking_control,
-                critic_temperature=config.eval_critic_temperature,
-                critic_max_workers=config.eval_critic_max_workers,
-                critic_max_retries=config.eval_critic_max_retries,
-                metric_names=config.ragas_metrics,
+                **critic_kwargs_from_config(config),
             )
 
         if eval_result.error:

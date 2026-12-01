@@ -517,3 +517,19 @@ class TestCriticOutputFix:
         )
 
         assert parsed == Statements(statements=["Open is now called Sky Active."])
+
+
+def test_critic_kwargs_from_config_maps_onto_evaluate_results_params():
+    import inspect
+
+    from benchmark.evaluation import critic_kwargs_from_config, evaluate_results
+    from test_config import _make_config
+
+    config = _make_config(eval_critic_llm="qwen3:32b", eval_critic_max_workers=8)
+    kwargs = critic_kwargs_from_config(config)
+
+    params = inspect.signature(evaluate_results).parameters
+    assert set(kwargs) <= set(params)
+    assert kwargs["critic_llm_model"] == "qwen3:32b"
+    assert kwargs["critic_max_workers"] == 8
+    assert kwargs["metric_names"] == config.ragas_metrics
