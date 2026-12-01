@@ -80,6 +80,14 @@ inline `per_sample` load the same way and can be shrunk losslessly with
 `python scripts/compact_results.py [results/...]` (`--dry-run` lists
 candidates).
 
+## RAGAS on finished runs
+
+Runs made without RAGAS (or with another critic / fewer metrics) can be scored
+afterwards from their stored answers with
+`python -m benchmark.reporting.ragas_rescore results/runN`; outputs go to
+`results/runN/ragas_rescore/<label>/`. See
+[ragas-runtime.md](ragas-runtime.md#4-score-a-finished-run-afterwards-ragas_rescore).
+
 ## LLM Answer Judge (re-scoring finished runs)
 
 `answer_match` is a deterministic string-match scorer. When references are

@@ -37,7 +37,8 @@ Rules:
   rankings and paper charts.
 - Resume (`worker --run-dir`) identifies configs by name, which does not
   include the metric selection. Changing `ragas_metrics` for an existing run
-  directory does not re-evaluate completed configs; use a new run directory.
+  directory does not re-evaluate completed configs; use a new run directory,
+  or score the stored answers afterwards (section 4).
 
 Relative critic cost per metric (TechQA, 10 contexts/question):
 
@@ -107,3 +108,43 @@ manifest — `.env` may carry another dataset's `DATASET_SAMPLE_SIZE`.
 
 At ~21 s critic time per TechQA question with 8 workers (run6), 150 questions
 take ~55 min of `ragas_eval` instead of ~3 h for 500.
+
+## 4. Score a finished run afterwards (`ragas_rescore`)
+
+A run started with `ragas_enabled: false` (fast generation sweep), with fewer
+metrics, or with another critic can be scored later from its stored answers.
+No retrieval or generation is repeated.
+
+```bash
+python -m benchmark.reporting.ragas_rescore results/runN \
+    [--manifest experiments/<name>.yaml] \
+    [--critic openai:deepseek-v4-flash] \
+    [--metrics faithfulness,answer_correctness] \
+    [--label deepseek]
+```
+
+- **Input**: every config report in `results/runN/configs/` (split layout
+  with `*.samples.json.gz` is joined automatically; `*_qa.json` and
+  `*_checkpoint.json` sidecars are ignored). Each sample's `question`,
+  `ground_truth`, `answer` and stored `contexts` go to the critic.
+- **Critic and metrics**: taken from `--manifest` (with `.env` fallback for
+  omitted fields), otherwise from `.env` (`EVAL_CRITIC_LLM`, `RAGAS_METRICS`,
+  `EVAL_CRITIC_*` endpoints, `EVAL_CRITIC_MAX_WORKERS`). `--critic` and
+  `--metrics` override both. Unknown metric names are rejected.
+- **Output**: `results/runN/ragas_rescore/<label>/<config>.json` per config
+  with `metric_means`, `previous_metric_means` (the RAGAS means stored in the
+  run, `null` where they were not computed), `samples_with_valid_scores`,
+  critic token counts, `critic_llm`, and per-sample scores keyed by
+  `sample_id`. `<label>` defaults to the critic name (`:` and `/` become `_`).
+  The run's own reports are not modified.
+- **Resume**: configs that already have an output under the same label are
+  skipped, so an interrupted rescore continues where it stopped. Use a new
+  `--label` to score again with other settings.
+- **Skipped / failed**: configs without stored answers (e.g.
+  `benchmark_stage: retrieve`) are listed as `no_answers`. A critic error is
+  printed as `error: ...`, writes no output (so the next call retries it),
+  and makes the command exit with code 1.
+- Not yet logged to MLflow; the files under `ragas_rescore/` are the record.
+- The config reports must still be in `configs/`: once
+  `python -m benchmark.cleanup --execute` removed a config's working files,
+  its answers live only in MLflow and that config is not picked up.
