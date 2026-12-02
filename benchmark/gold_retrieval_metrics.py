@@ -117,7 +117,7 @@ def _hit_at_k(gold: set[str], retrieved: list[str], k: int) -> float:
     return 1.0 if gold & set(retrieved[:k]) else 0.0
 
 
-def _ndcg_at_k(gold: set[str], retrieved: list[str], k: int) -> float:
+def doc_ndcg_at_k(gold: set[str], retrieved: list[str], k: int) -> float:
     """NDCG@k with binary multi-relevance.
 
     IDCG ranks every gold item in the first positions, capped at k. Duplicate
@@ -139,7 +139,7 @@ def _ndcg_at_k(gold: set[str], retrieved: list[str], k: int) -> float:
     return dcg / idcg if idcg > 0 else 0.0
 
 
-def _recall_at_k(gold: set[str], retrieved: list[str], k: int) -> float:
+def doc_recall_at_k(gold: set[str], retrieved: list[str], k: int) -> float:
     """Fraction of gold ids retrieved in top-k."""
     if not gold or k <= 0:
         return 0.0
@@ -503,8 +503,8 @@ def compute_gold_doc_retrieval_metrics(
 
         for k in ks:
             hit = _hit_at_k(gold_set, ranked_doc_ids, k)
-            ndcg = _ndcg_at_k(gold_set, ranked_doc_ids, k)
-            recall = _recall_at_k(gold_set, ranked_doc_ids, k)
+            ndcg = doc_ndcg_at_k(gold_set, ranked_doc_ids, k)
+            recall = doc_recall_at_k(gold_set, ranked_doc_ids, k)
             # supporting_fact_coverage@k is the title-level fraction of gold
             # supporting facts found in the top-k. For multi-hop datasets this
             # is exactly multi-relevant recall@k; for single-gold data it

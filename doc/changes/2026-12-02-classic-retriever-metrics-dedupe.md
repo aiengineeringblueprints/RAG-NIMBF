@@ -11,9 +11,12 @@ same bug as PR #33 fixed for the gold-doc nDCG.
 
 ## Changes
 - `benchmark/tracking.py::_classic_retriever_metric_means`: hit count = number
-  of distinct target documents in the top-k; nDCG reuses
-  `benchmark/gold_retrieval_metrics._ndcg_at_k` (each target credited once, at
-  its first rank).
+  of distinct target documents in the top-k; recall and nDCG reuse the gold
+  helpers (each target credited once, at its first rank), so the rule lives in
+  one place.
+- `benchmark/gold_retrieval_metrics.py`: `_ndcg_at_k` / `_recall_at_k` renamed
+  to public `doc_ndcg_at_k` / `doc_recall_at_k` now that `tracking.py` uses
+  them; `tests/test_gold_retrieval_metrics.py` updated.
 - `tests/test_tracking.py`: duplicate-id regression tests
   (`[doc1, x, doc1, x, doc1]` → nDCG@5 = 1, recall = 1, precision = 1/5;
   `[x, doc1, doc1]` → nDCG@3 = 1/log2(3)).
@@ -27,7 +30,7 @@ are unaffected.
 
 ## Verification
 - `pytest tests/test_tracking.py` red before the fix (2 failed), green after.
-- Full suite on the Spark (see PR).
+- Full suite on the Spark: 1222 passed.
 
 ## Follow-ups
 - Recompute `classic_*` for older runs from stored samples only if needed.
