@@ -1,0 +1,59 @@
+# Transfer check: do the TechQA findings carry over to a second technical-manual
+# domain? RAGBench EManual (consumer-electronics manuals, RAGBench gold
+# documents + sentence labels, same loader as TechQA).
+# Cells: Blueprint default (query refinement on) vs. the round-1 winner
+# (refinement off), both on the current-best retrieval cell:
+#   recursive 2048/64, top-k 10, nomic-embed-text, hybrid alpha 0.5.
+# Expectation if findings transfer: refinement off -> higher hit@1/hit@10 and
+# BERTScore, fewer refusals (TechQA run8: hit@1 0.502 -> 0.540, refusals 32 -> 24 %).
+# Saturation check first: if hit@10 is already ~1.0 in both cells, EManual
+# cannot discriminate configurations (like SQuAD) and is not worth a full sweep.
+# RAGAS off (cost); score afterwards with the pinned critic if needed:
+#   python -m benchmark.reporting.ragas_rescore results/Enterprise-RAG/<runN> \
+#     --manifest experiments/transfer/emanual-refinement.yaml
+# Run on the Spark in a fresh run directory:
+#   scripts/run_blueprint_rag.sh results/Enterprise-RAG/transfer-emanual \
+#     experiments/transfer/emanual-refinement.yaml
+experiment_name: blueprint-transfer-emanual-refinement
+
+dataset:
+  name: ragbench
+  subset: emanual
+  split: train
+  sample_size: 500                 # capped by split size if smaller
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  # Critic + metrics are read later by ragas_rescore --manifest.
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true     # no critic calls (gold_doc hit@k, refusal rate)
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [10]
+  chunking_strategies: [recursive]
+  chunk_sizes: [2048]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  enterprise_rag_mcp_query_refinement: [true, false]   # varied
