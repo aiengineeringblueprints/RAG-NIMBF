@@ -19,6 +19,7 @@ from benchmark.lineage.runs import (
     lineage_samples,
     lineage_tags,
 )
+from benchmark.gold_retrieval_metrics import _ndcg_at_k as gold_ndcg_at_k
 from benchmark.reporting.models import BenchmarkResultExtended
 
 logger = logging.getLogger(__name__)
@@ -504,15 +505,12 @@ def _classic_retriever_metric_means(rows: list[dict[str, Any]], k: int) -> dict[
         if not targets:
             continue
 
-        hits = [1.0 if doc_id in targets else 0.0 for doc_id in retrieved]
-        hit_count = sum(hits)
+        # Several chunks of one document share its id: credit each target
+        # document once, at its first rank, so no metric can exceed 1 (#83).
+        hit_count = len(targets.intersection(retrieved))
         precision_scores.append(hit_count / k)
         recall_scores.append(hit_count / len(targets))
-
-        dcg = sum(hit / math.log2(rank + 2) for rank, hit in enumerate(hits))
-        ideal_hits = min(len(targets), k)
-        idcg = sum(1.0 / math.log2(rank + 2) for rank in range(ideal_hits))
-        ndcg_scores.append(dcg / idcg if idcg else 0.0)
+        ndcg_scores.append(gold_ndcg_at_k(targets, retrieved, k))
 
     def mean(values: list[float]) -> float:
         return sum(values) / len(values) if values else 0.0
