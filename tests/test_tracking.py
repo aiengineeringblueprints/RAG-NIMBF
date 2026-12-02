@@ -30,6 +30,39 @@ def test_classic_retriever_metric_means():
     )
 
 
+def test_classic_retriever_metrics_credit_each_document_once():
+    # Several chunks of the same document in the top-k (issue #83): the target
+    # document counts once, at its first rank, so no metric can exceed 1.
+    rows = [
+        {
+            "query": "q1",
+            "retrieved_doc_ids": ["doc1", "x", "doc1", "x", "doc1"],
+            "ground_truth_doc_ids": ["doc1"],
+        }
+    ]
+
+    metrics = _classic_retriever_metric_means(rows, 5)
+
+    assert metrics["classic_ndcg_at_5"] == pytest.approx(1.0)
+    assert metrics["classic_recall_at_5"] == pytest.approx(1.0)
+    assert metrics["classic_precision_at_5"] == pytest.approx(1 / 5)
+
+
+def test_classic_ndcg_credits_duplicate_at_first_rank_only():
+    rows = [
+        {
+            "query": "q1",
+            "retrieved_doc_ids": ["x", "doc1", "doc1"],
+            "ground_truth_doc_ids": ["doc1"],
+        }
+    ]
+
+    metrics = _classic_retriever_metric_means(rows, 3)
+
+    # Hit at rank 2 only: 1 / log2(3) = 0.6309...
+    assert metrics["classic_ndcg_at_3"] == pytest.approx(0.6309297535714575)
+
+
 def test_log_classic_retriever_metrics_does_not_use_deprecated_evaluate(monkeypatch):
     logged_metrics = {}
     tags = {}

@@ -12,6 +12,7 @@ from typing import Any
 
 import mlflow
 
+from benchmark.gold_retrieval_metrics import doc_ndcg_at_k, doc_recall_at_k
 from benchmark.lineage.runs import (
     LINEAGE_ARTIFACT_DIR,
     LINEAGE_FILE,
@@ -504,15 +505,11 @@ def _classic_retriever_metric_means(rows: list[dict[str, Any]], k: int) -> dict[
         if not targets:
             continue
 
-        hits = [1.0 if doc_id in targets else 0.0 for doc_id in retrieved]
-        hit_count = sum(hits)
-        precision_scores.append(hit_count / k)
-        recall_scores.append(hit_count / len(targets))
-
-        dcg = sum(hit / math.log2(rank + 2) for rank, hit in enumerate(hits))
-        ideal_hits = min(len(targets), k)
-        idcg = sum(1.0 / math.log2(rank + 2) for rank in range(ideal_hits))
-        ndcg_scores.append(dcg / idcg if idcg else 0.0)
+        # Several chunks of one document share its id: credit each target
+        # document once, at its first rank, so no metric can exceed 1 (#83).
+        precision_scores.append(len(targets.intersection(retrieved)) / k)
+        recall_scores.append(doc_recall_at_k(targets, retrieved, k))
+        ndcg_scores.append(doc_ndcg_at_k(targets, retrieved, k))
 
     def mean(values: list[float]) -> float:
         return sum(values) / len(values) if values else 0.0
