@@ -7,7 +7,7 @@
 ## 1. Zero Coverage Areas
 
 ### MLflow Integration (`benchmark/tracking.py`)
-- No tests for `setup_mlflow()`, `log_benchmark_run()`, `log_genai_eval()`, `log_plots_to_mlflow()`
+- No tests for `setup_mlflow()`, `log_benchmark_run()`, `log_plots_to_mlflow()`
 - MLflow server startup, connection failure, auth errors all untested
 - Risk: silent data loss if MLflow is down
 

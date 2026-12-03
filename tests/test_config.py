@@ -6,6 +6,7 @@ import pytest
 from unittest.mock import patch
 
 from config import (
+    MLFLOW_CODE_SCORER_NAMES,
     BenchmarkConfig,
     get_all_combinations,
     validate_benchmark_config,
@@ -1623,3 +1624,85 @@ class TestExperimentLineageConfig:
         (cfg,) = build_configs_from_spec(spec, base_configs=[_make_config()])
 
         assert json.loads(cfg.experiment_metadata_json) == {"study_id": "k8"}
+
+
+class TestMlflowCodeScorersSetting:
+    """Issue #50: deterministic code scorers, cheap by default."""
+
+    def test_default_runs_all_code_scorers(self):
+        assert _make_config().mlflow_code_scorers == MLFLOW_CODE_SCORER_NAMES
+
+    def test_env_unset_uses_default(self):
+        env = {**_MINIMAL_MATRIX_ENV, "MLFLOW_TRACING_ENABLED": "true"}
+        with patch.dict(os.environ, env, clear=False):
+            os.environ.pop("MLFLOW_CODE_SCORERS", None)
+            cfg = get_all_combinations()[0]
+
+        assert cfg.mlflow_code_scorers == MLFLOW_CODE_SCORER_NAMES
+
+    def test_env_set_but_empty_turns_code_scorers_off(self):
+        env = {**_MINIMAL_MATRIX_ENV, "MLFLOW_CODE_SCORERS": ""}
+        with patch.dict(os.environ, env, clear=False):
+            cfg = get_all_combinations()[0]
+
+        assert cfg.mlflow_code_scorers == ()
+
+    def test_env_selects_a_subset(self):
+        env = {**_MINIMAL_MATRIX_ENV, "MLFLOW_CODE_SCORERS": "gold_doc_hit"}
+        with patch.dict(os.environ, env, clear=False):
+            cfg = get_all_combinations()[0]
+
+        assert cfg.mlflow_code_scorers == ("gold_doc_hit",)
+
+    def test_setting_via_manifest(self):
+        from benchmark.orchestration.matrix import ExperimentSpec, build_configs_from_spec
+
+        spec = ExperimentSpec(
+            name="coded", dataset={}, matrix={},
+            settings={"mlflow_tracing_enabled": True, "mlflow_code_scorers": ["gold_doc_hit"]},
+        )
+
+        cfg = build_configs_from_spec(spec, base_configs=[_make_config()])[0]
+
+        assert cfg.mlflow_code_scorers == ("gold_doc_hit",)
+
+    def test_unknown_code_scorer_rejected(self):
+        cfg = _make_config(mlflow_code_scorers=("bogus_code",))
+        with pytest.raises(ValueError, match="bogus_code"):
+            validate_benchmark_config(cfg)
+
+    def test_duplicate_code_scorer_rejected(self):
+        cfg = _make_config(mlflow_code_scorers=("gold_doc_hit", "gold_doc_hit"))
+        with pytest.raises(ValueError, match="duplicate"):
+            validate_benchmark_config(cfg)
+
+    def test_code_scorers_allowed_without_tracing(self):
+        # Default-on code scorers must not make untraced configs invalid;
+        # score_config_run no-ops without traces.
+        validate_benchmark_config(_make_config())
+
+
+class TestMlflowEvalDatasetSetting:
+    """Issue #50: register the dataset as a GenAI evaluation dataset."""
+
+    def test_disabled_by_default(self):
+        assert _make_config().mlflow_eval_dataset_enabled is False
+
+    def test_env_enables(self):
+        env = {**_MINIMAL_MATRIX_ENV, "MLFLOW_EVAL_DATASET_ENABLED": "true"}
+        with patch.dict(os.environ, env, clear=False):
+            cfg = get_all_combinations()[0]
+
+        assert cfg.mlflow_eval_dataset_enabled is True
+
+    def test_setting_via_manifest(self):
+        from benchmark.orchestration.matrix import ExperimentSpec, build_configs_from_spec
+
+        spec = ExperimentSpec(
+            name="ds", dataset={}, matrix={},
+            settings={"mlflow_eval_dataset_enabled": True},
+        )
+
+        cfg = build_configs_from_spec(spec, base_configs=[_make_config()])[0]
+
+        assert cfg.mlflow_eval_dataset_enabled is True

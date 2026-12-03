@@ -283,7 +283,9 @@ Implements benchmarking of *document parsers* (OCR models) as a first-class stag
   (`terminal.py`); cross-run scanning (`run_tracker.py`). Entry: `generate_report()`.
 - **MLflow** (`tracking.py`): `setup_mlflow()`, nested per-config runs via
   `log_benchmark_run()` (flattened RAGAS stats, per-sample CSV artifacts, MLflow GenAI
-  RAG judges), `log_parsing_run()`, aggregate artifact + plot logging, `log_genai_eval()`.
+  RAG judges), `log_parsing_run()`, aggregate artifact + plot logging. Post-run
+  scorers live in `benchmark/mlflow_scorers.py` (LLM judges + deterministic code
+  scorers), dataset registration in `benchmark/mlflow_eval_dataset.py`.
 - **Tracing** (`tracing.py`): MLflow autolog/OTEL (optional OTLP exporter) + optional
   Langfuse; wired into both CLIs.
 - **Checkpointing** (`checkpoint.py`): `CheckpointStore` — per-config JSON checkpoint

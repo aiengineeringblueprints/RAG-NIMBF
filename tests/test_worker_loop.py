@@ -341,8 +341,15 @@ def test_worker_scores_each_logged_config_run(tmp_path, recorded_scoring, stubbe
 
 
 def test_worker_skips_scoring_without_scorers(tmp_path, recorded_scoring, stubbed_data):
+    from dataclasses import replace
+
+    # Issue #50: default-on code scorers count as scorers; turn them off.
+    configs = [
+        replace(c, mlflow_scorers=(), mlflow_code_scorers=())
+        for c in _one_cell_configs()
+    ]
     ExperimentWorker(
-        _one_cell_configs(),
+        configs,
         WorkerOptions(run_dir=tmp_path / "run1", experiment_name="worker-loop"),
     ).run()
 
