@@ -25,6 +25,7 @@ from benchmark.reporting.models import BenchmarkResultExtended
 logger = logging.getLogger(__name__)
 
 _FALLBACK_TRACKING_URI = "sqlite:///mlflow.db"
+_DEFAULT_TRACKING_URI = "http://localhost:5000"
 
 
 def resolve_tracking_uri() -> str:
@@ -35,7 +36,7 @@ def resolve_tracking_uri() -> str:
     fallback with a warning. Every other URI (``sqlite:``, ``file:``,
     ``postgresql://``, ``databricks``, ...) is used as-is, without probing.
     """
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", _DEFAULT_TRACKING_URI)
 
     if not tracking_uri.startswith(("http://", "https://")):
         return tracking_uri
@@ -69,7 +70,7 @@ def setup_mlflow() -> str:
     Sets the experiment name to RAG-Benchmark. Called after setup_tracing()
     which handles the tracking URI.
     """
-    configured_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    configured_uri = os.getenv("MLFLOW_TRACKING_URI", _DEFAULT_TRACKING_URI)
     # Try server connection for HTTP URIs, fall back to SQLite. Non-HTTP URIs
     # (e.g. an explicitly configured SQLite URI, pinned by tests via conftest)
     # are used as-is.

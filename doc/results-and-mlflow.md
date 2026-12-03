@@ -123,6 +123,20 @@ The script writes old and new per-config means to
 MLflow metrics unchanged. run7 and run8 are re-scored on the DGX Spark
 (`changes/2026-11-24-refusal-nlg-false-positives.md`).
 
+## Tracking URI resolution
+
+`MLFLOW_TRACKING_URI` (default `http://localhost:5000`) is resolved once in
+`benchmark.tracking.resolve_tracking_uri()`, used by both experiment tracking
+(`setup_mlflow()`) and tracing (`setup_tracing()`) (issue #77):
+
+- Only `http://` / `https://` URIs are probed for a reachable MLflow server
+  (`GET {uri}/api/2.0/mlflow/experiments/search`, 2 s timeout). If the probe
+  fails, they fall back to `sqlite:///mlflow.db` in the repo root with a
+  warning.
+- Every other URI (`sqlite:`, `file:`, `postgresql://`, `mysql://`,
+  `databricks`, ...) is used as-is, without probing. Before issue #77 these
+  were silently replaced by the SQLite fallback.
+
 ## MLflow Run Comparison
 
 Start the MLflow UI against the local SQLite store:

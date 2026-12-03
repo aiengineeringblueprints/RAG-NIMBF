@@ -1,42 +1,50 @@
-# 2026-12-03: Shared MLflow tracking URI resolution (issue #77)
+# Shared MLflow tracking URI resolution (issue #77)
 
-## What
+Date: 2026-12-03
 
-Added `resolve_tracking_uri() -> str` in `benchmark/tracking.py` and made both
-`setup_mlflow()` (`benchmark/tracking.py`) and `setup_tracing()`
-(`benchmark/tracing.py`) use it.
+## Summary
 
-Behavior of the helper:
+`setup_mlflow()` and `setup_tracing()` duplicated an HTTP probe of the MLflow
+tracking URI and silently replaced every non-HTTP URI with
+`sqlite:///mlflow.db`, so stores like `file:./mlruns` or `postgresql://…`
+never received the runs. Both now use a shared
+`benchmark.tracking.resolve_tracking_uri()` that probes only `http(s)://` URIs
+and passes every other scheme through unchanged.
 
-- Only `http://` / `https://` URIs are probed (`GET {uri}/api/2.0/mlflow/experiments/search`,
-  timeout 2 s). On failure the URI falls back to `sqlite:///mlflow.db` with a warning.
-- Every other URI (`sqlite:`, `file:`, `postgresql://`, `mysql://`, `databricks`, ...)
-  is returned as-is without any probe. This subsumes the `sqlite` guard from #76.
+## Changes
 
-The previously duplicated probe/fallback blocks were removed; `tracing.py` now
-imports the helper from `benchmark.tracking`. `setup_mlflow()` still calls
-`mlflow.set_tracking_uri()` when the fallback kicks in, preserving its old behavior.
+- `benchmark/tracking.py`: added `resolve_tracking_uri() -> str` plus the
+  constants `_FALLBACK_TRACKING_URI` (`sqlite:///mlflow.db`) and
+  `_DEFAULT_TRACKING_URI` (`http://localhost:5000`). Only `http://`/`https://`
+  URIs are probed (`GET {uri}/api/2.0/mlflow/experiments/search`, 2 s timeout);
+  on failure they fall back to `_FALLBACK_TRACKING_URI` with a warning.
+  `setup_mlflow()` delegates to the helper and still calls
+  `mlflow.set_tracking_uri()` when the fallback kicked in.
+- `benchmark/tracing.py`: `setup_tracing()` now imports and calls the helper;
+  its duplicated probe/fallback block (the one that already logged the
+  warning) is removed.
+- `tests/test_resolve_tracking_uri.py`: new tests at the helper seam.
+- `doc/results-and-mlflow.md`: new "Tracking URI resolution" section
+  documenting the scheme-dependent behavior.
 
-## Why
+## Behaviour changes and migration
 
-Fixes aiengineeringblueprints/RAG-NIMBF#77: non-HTTP tracking URIs (e.g.
-`file:./mlruns`, `postgresql://...`) failed the HTTP probe and were silently
-replaced by the repo-root `mlflow.db`, so runs logged to the wrong store. The
-duplicated probe logic had already diverged (`tracing.py` warned, `tracking.py`
-fell back silently).
-
-## Migration
-
-None. Configurations using an HTTP MLflow server or an explicit SQLite URI
-behave exactly as before. Configurations with `file:`, `postgresql://`,
-`mysql://` or `databricks` URIs now actually use the configured store instead
-of silently falling back to `sqlite:///mlflow.db`.
+- HTTP MLflow server URIs and explicit `sqlite:` URIs behave exactly as
+  before (the new check subsumes the `sqlite` guard from #76).
+- Configurations with `file:`, `postgresql://`, `mysql://` or `databricks`
+  tracking URIs now use the configured store instead of silently falling back
+  to `sqlite:///mlflow.db`. If you relied on that silent fallback, remove the
+  non-HTTP `MLFLOW_TRACKING_URI` or point it at a reachable server.
 
 ## Verification
 
-- New tests: `tests/test_resolve_tracking_uri.py`
-  (fallback + warning for unreachable HTTP; `sqlite`/`file`/`postgresql`/
-  `mysql`/`databricks` used as-is without probe; reachable HTTP kept).
-- Existing tests unchanged and passing:
-  `tests/test_tracking.py`, `tests/test_env_isolation.py`,
-  `tests/test_mlflow_tracing.py`, full suite: 1229 passed.
+- New tests: `tests/test_resolve_tracking_uri.py` (7 tests): unreachable HTTP
+  → fallback + warning; reachable HTTP → unchanged; `sqlite:`/`file:`/
+  `postgresql://`/`mysql://`/`databricks` → unchanged with no probe.
+- Existing tests unchanged: `tests/test_tracking.py`,
+  `tests/test_env_isolation.py`, `tests/test_mlflow_tracing.py` all pass;
+  full suite: 1229 passed, 0 failed.
+
+## Follow-ups
+
+None.
