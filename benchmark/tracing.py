@@ -181,17 +181,31 @@ class SampleTrace:
         self.trace_id: str | None = None
 
     @contextmanager
-    def adapter_call(self, *, retrieve_only: bool) -> Iterator[None]:
-        """Client-side span around the adapter call (internal or external)."""
+    def adapter_call(self, *, retrieve_only: bool) -> Iterator[dict[str, int]]:
+        """Client-side span around the adapter call (internal or external).
+
+        Yields a dict the caller may fill with the adapter's token usage
+        (``input_tokens``/``output_tokens``/``total_tokens``); it is written
+        to the span's ``mlflow.chat.tokenUsage`` attribute on exit, so the
+        trace carries the remote LLM's token counts (#48).
+        """
         if self._root is None:
-            yield
+            yield {}
             return
         stage = "retrieve" if retrieve_only else "generate"
         with mlflow.start_span(
             name=f"adapter.{stage}", span_type=SpanType.CHAIN
         ) as span:
+            usage: dict[str, int] = {}
             span.set_attributes({"rag.adapter": self._adapter_name, "rag.stage": stage})
-            yield
+            yield usage
+            if usage:
+                span.set_attributes({"mlflow.chat.tokenUsage": {
+                    "input_tokens": int(usage.get("input_tokens") or 0),
+                    "output_tokens": int(usage.get("output_tokens") or 0),
+                    "total_tokens": int(usage.get("total_tokens") or 0)
+                    or int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0),
+                }})
 
     def record(
         self,
@@ -217,6 +231,7 @@ def trace_sample(
     adapter_name: str,
     index: int,
     cached: bool = False,
+    dataset_name: str = "",
 ) -> Iterator[SampleTrace]:
     """Wrap one benchmark sample in one MLflow trace.
 
@@ -231,6 +246,7 @@ def trace_sample(
         root.set_inputs({"question": question})
         root.set_attributes({
             "benchmark.config_name": config_name,
+            "benchmark.dataset_name": dataset_name,
             "benchmark.sample_index": index,
             "benchmark.cached": cached,
             "rag.adapter": adapter_name,

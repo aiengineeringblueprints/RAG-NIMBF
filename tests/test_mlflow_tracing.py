@@ -136,6 +136,31 @@ def _assert_one_trace_per_sample_matching(experiment_id, result, contexts_seen):
         assert contexts, "generator must have seen at least one context"
 
 
+def test_generate_answer_llm_span_carries_token_usage_and_model(
+    tracking_store, monkeypatch
+):
+    """The internal pipeline's LLM span fills the UI Tokens column (#48)."""
+    import benchmark.generation as gen
+
+    def _fake_streaming(llm, messages, callbacks):
+        return "Paris", 0.01, 0.05, {"input_tokens": 10, "output_tokens": 5}, None
+
+    monkeypatch.setattr(gen, "_call_with_streaming", _fake_streaming)
+    _inject(monkeypatch)
+
+    result = run_single_benchmark(_traced(), SAMPLES, corpus=CORPUS)
+
+    traces = _traces(tracking_store)
+    assert len(traces) == len(SAMPLES)
+    for trace in traces:
+        (llm_span,) = [s for s in trace.data.spans if s.name == "generate_answer"]
+        usage = llm_span.attributes["mlflow.chat.tokenUsage"]
+        if isinstance(usage, str):
+            usage = json.loads(usage)
+        assert usage == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+        assert llm_span.attributes["mlflow.llm.model"] == "stub-llm"
+
+
 def test_internal_similarity_one_trace_per_sample(
     tracking_store, generator_calls, monkeypatch
 ):
@@ -201,7 +226,37 @@ class _PlainStringAdapter:
         return RagSystemOutput(
             answer="Paris",
             contexts=[DOCS["doc-a"], DOCS["doc-b"]],
+            input_tokens=7,
+            output_tokens=3,
         )
+
+
+def _usage_of(span):
+    usage = span.attributes["mlflow.chat.tokenUsage"]
+    return json.loads(usage) if isinstance(usage, str) else usage
+
+
+def test_external_adapter_tokens_land_on_the_generate_span(tracking_store):
+    """Adapter-reported tokens fill the generate span's tokenUsage (#48).
+
+    External adapters call their LLM remotely; the client-side
+    ``adapter.generate`` span is the trace's token carrier.
+    """
+    register_rag_adapter("plain-strings", _PlainStringAdapter)
+    try:
+        result = run_single_benchmark(
+            _traced(rag_system_adapter="plain-strings"), SAMPLES, corpus=CORPUS
+        )
+    finally:
+        RAG_ADAPTER_REGISTRY.pop("plain-strings", None)
+
+    traces = _traces(tracking_store)
+    assert len(traces) == len(SAMPLES)
+    for trace in traces:
+        (generate_span,) = [s for s in trace.data.spans if s.name == "adapter.generate"]
+        assert _usage_of(generate_span) == {
+            "input_tokens": 7, "output_tokens": 3, "total_tokens": 10,
+        }
 
 
 def test_plain_string_contexts_become_documents(tracking_store):
@@ -257,6 +312,22 @@ def test_tracing_off_records_no_traces(tracking_store, generator_calls, monkeypa
 
     assert _traces(tracking_store) == []
     assert result.trace_ids == ()
+
+
+def test_traces_are_tagged_with_config_dataset_and_sample(tracking_store):
+    """Trace filters in the UI need config/dataset/sample identity (#48)."""
+    register_rag_adapter("plain-strings", _PlainStringAdapter)
+    try:
+        config = _traced(rag_system_adapter="plain-strings")
+        run_single_benchmark(config, SAMPLES, corpus=CORPUS)
+    finally:
+        RAG_ADAPTER_REGISTRY.pop("plain-strings", None)
+
+    for index, trace in enumerate(_traces(tracking_store)):
+        (root,) = [s for s in trace.data.spans if s.parent_id is None]
+        assert root.attributes["benchmark.config_name"] == "uniformity"
+        assert root.attributes["benchmark.dataset_name"] == "unit-test"
+        assert root.attributes["benchmark.sample_index"] == index
 
 
 def test_traces_are_linked_to_the_config_run(
