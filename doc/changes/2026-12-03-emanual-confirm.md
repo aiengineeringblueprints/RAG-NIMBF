@@ -23,6 +23,25 @@ interaction checked.
 
 None. New manifest only; no code changes.
 
+## Results (2026-12-03, run completed)
+
+Run dir on the Spark: `results/Enterprise-RAG/transfer-emanual-confirm/benchmark_20261203_211228.json`
+(log: `~/emanual-confirm.log`, exit=0, 2 cells × 500 questions).
+
+| cell | hit@1 | hit@10 | ndcg@10 | BERTScore F1 | sent.-recall |
+|---|---|---|---|---|---|
+| old base cs2048/k10 | 0.212 | 0.774 | 0.465 | 0.939 | 0.878 |
+| sweep cs3072/k10 | 0.214 | 0.836 | 0.493 | 0.936 | 0.937 |
+| confirm cs3072/k10 | 0.214 | 0.834 | 0.492 | 0.936 | 0.939 |
+| confirm cs3072/k20 | 0.214 | 0.836 | 0.493 | 0.959 | 0.964 |
+
+- cs3072 gain is stable: re-run reproduces hit@10 0.834 vs 0.836, hit@1 identical.
+- cs3072 × k20 does not change retrieval metrics (hit@10 unchanged) but lifts
+  answer quality: BERTScore F1 0.936 → 0.959, sentence-recall 0.939 → 0.964.
+
+New EManual best cell: `recursive cs3072/co64 · nomic-embed-text · hybrid
+alpha 0.5 · top-k 20 · query refinement off` (guardrails on).
+
 ## Verification
 
 ```bash
