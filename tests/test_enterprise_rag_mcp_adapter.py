@@ -335,6 +335,29 @@ def test_mcp_only_request_disables_blueprint_retrieval():
     assert payload["retrieval"] == "none"
 
 
+def test_blueprint_usage_fills_rag_system_output_tokens():
+    """Blueprint `usage` feeds RagSystemOutput token fields (#48).
+
+    Run metrics (`total_tokens`) and the per-sample trace read these fields;
+    the legacy (non-MCP) path returns no usage, so tokens stay 0 there.
+    """
+    body = _blueprint_body([])
+    body["mcp"]["usage"] = {"model_calls": 3, "input_tokens": 1200, "output_tokens": 80}
+    adapter, _ = _adapter(TransportResponse(200, body))
+    out = adapter.answer({"question": "q", "metadata": {}}, adapter.config)
+
+    assert out.input_tokens == 1200
+    assert out.output_tokens == 80
+    assert out.total_tokens == 1280
+
+    legacy = _blueprint_body([])
+    legacy.pop("mcp")
+    legacy_adapter, _ = _adapter(TransportResponse(200, legacy))
+    legacy_out = legacy_adapter.answer({"question": "q", "metadata": {}}, legacy_adapter.config)
+    assert legacy_out.input_tokens == 0
+    assert legacy_out.total_tokens == 0
+
+
 def test_declines_and_forbidden_values_feed_metrics():
     def body(answer):
         return {**_blueprint_body([]), "result": answer}

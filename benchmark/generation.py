@@ -572,6 +572,27 @@ def generate_answer(
     gpu_interval = float(os.getenv("GPU_METRICS_INTERVAL_SECONDS", "30"))
     gpu = get_gpu_usage(cache_seconds=gpu_interval)
 
+    # MLflow's reserved token-usage/model attributes: they fill the trace
+    # table's Tokens column and cost views (MLflow docs: genai/tracing/
+    # token-usage-cost). Set on the LLM span only while tracing; a tracing
+    # failure must never fail a benchmark.
+    span = mlflow.get_current_active_span()
+    if span:
+        try:
+            span.set_attributes({
+                "mlflow.chat.tokenUsage": {
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "total_tokens": total_tokens,
+                },
+                "mlflow.llm.model": cost_model_name
+                or getattr(llm, "model_name", None)
+                or getattr(llm, "model", None)
+                or "unknown",
+            })
+        except Exception as exc:
+            logger.warning("Recording token usage on the LLM span failed: %s", exc)
+
     return GenerationResult(
         answer=answer,
         ttft_seconds=ttft,

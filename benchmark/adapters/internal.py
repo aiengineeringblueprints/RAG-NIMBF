@@ -27,9 +27,12 @@ logger = logging.getLogger(__name__)
 
 
 class InternalRagAdapter:
-    """Run the built-in RAG pipeline behind the managed adapter lifecycle."""
+    # Emits its own generate_answer LLM span; the runner must not duplicate
+    # its token usage onto adapter.generate (MLflow sums per-trace usage).
+    traces_own_llm_span = True
 
     name = "internal"
+    """Run the built-in RAG pipeline behind the managed adapter lifecycle."""
 
     def system_provenance(self, config: Any) -> Any:
         from benchmark.lineage.provenance import framework_provenance

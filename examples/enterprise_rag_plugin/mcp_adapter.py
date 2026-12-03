@@ -561,6 +561,9 @@ class EnterpriseRagMcpAdapter:
         contexts, metadata = _evidence(list(body.get("relevant_documents") or []), sources)
         answer = str(body.get("result") or "")
         diagnostics: dict[str, Any] = {"use_mcp": use_mcp, **_answer_labels(sample, answer, self._judge)}
+        # The Blueprint reports model token usage only on the MCP trace; the
+        # legacy (context, non-MCP) path has no usage — tokens stay 0 (#48).
+        token_input = token_output = token_total = 0
         if use_mcp:
             events, skipped = translate_events(list((trace or {}).get("events") or []), sources)
             forbidden = _expected_tools({"expected_tools": (sample.get("metadata") or {}).get("forbidden_tools")})
@@ -570,6 +573,12 @@ class EnterpriseRagMcpAdapter:
             diagnostics["pin_denied_count"] = sum(e.get("operation") == "pin" for e in raw_events)
             if isinstance((trace or {}).get("usage"), dict):
                 diagnostics["usage"] = dict(trace["usage"])
+                token_input = int(trace["usage"].get("input_tokens") or 0)
+                token_output = int(trace["usage"].get("output_tokens") or 0)
+                token_total = (
+                    int(trace["usage"].get("total_tokens") or 0)
+                    or token_input + token_output
+                )
             diagnostics["request_id"] = (trace or {}).get("request_id")
             if trace is None:
                 diagnostics["failure_kind"] = "missing_mcp_trace"
@@ -583,6 +592,9 @@ class EnterpriseRagMcpAdapter:
             ttft_seconds=elapsed,
             raw_content=answer,
             answer_valid=bool(answer.strip()),
+            input_tokens=token_input,
+            output_tokens=token_output,
+            total_tokens=token_total,
             diagnostics=diagnostics,
         )
 

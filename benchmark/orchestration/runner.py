@@ -332,6 +332,7 @@ def _run_single_benchmark_impl(
                 adapter_name=adapter_name,
                 index=i,
                 cached=cached_entry is not None,
+                dataset_name=str(getattr(config, "dataset_name", "") or ""),
             ) as sample_trace:
                 if cached_entry is not None:
                     console.print(
@@ -346,7 +347,9 @@ def _run_single_benchmark_impl(
                         if prepared_target is None:
                             raise RuntimeError("RAG adapter target was not prepared.")
                         retrieve_only = config.benchmark_stage == "retrieve"
-                        with sample_trace.adapter_call(retrieve_only=retrieve_only):
+                        with sample_trace.adapter_call(
+                            retrieve_only=retrieve_only
+                        ) as adapter_span_usage:
                             if retrieve_only:
                                 retrieval_result = retrieve_adapter(
                                     rag_adapter, prepared_target, adapter_sample, config
@@ -367,6 +370,18 @@ def _run_single_benchmark_impl(
                                 adapter_result = generate_adapter(
                                     rag_adapter, prepared_target, adapter_sample, config
                                 )
+                                if not getattr(
+                                    rag_adapter, "traces_own_llm_span", False
+                                ):
+                                    # External adapters call their LLM remotely;
+                                    # their usage goes onto adapter.generate here.
+                                    # Internal pipelines emit their own LLM span —
+                                    # duplicating usage would double-count (#48).
+                                    adapter_span_usage.update({
+                                        "input_tokens": adapter_result.input_tokens,
+                                        "output_tokens": adapter_result.output_tokens,
+                                        "total_tokens": adapter_result.total_tokens,
+                                    })
                     context_texts = adapter_result.contexts
                     retrieved_metadata = adapter_result.metadata
                     result = _generation_result_from_adapter(adapter_result)
