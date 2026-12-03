@@ -1,0 +1,50 @@
+# EManual overnight block g: candidate-pool check. With top-k 20 the pinned
+# fetch_k 50 may cap the hybrid-retrieval candidate pool; tests fetch_k 100
+# and 150 on the confirmed best cell (cs3072, alpha 0.5, top-k 20, refinement
+# off). If hit@10 moves, the pool was the bottleneck.
+# RAGAS off (cost); rescore later with the pinned critic if needed.
+# Run on the Spark in a fresh run directory:
+#   scripts/run_blueprint_rag.sh results/Enterprise-RAG/transfer-emanual-ovn-g-fetchk \
+#     experiments/transfer/emanual-overnight/g-fetchk.yaml
+experiment_name: blueprint-emanual-ovn-g-fetchk
+
+dataset:
+  name: ragbench
+  subset: emanual
+  split: train
+  sample_size: 500                 # capped by split size if smaller
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true     # no critic calls (gold_doc hit@k, refusal rate)
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [20]                                # best cell
+  retrieval_fetch_k: [100, 150]                        # varied (base 50)
+  chunking_strategies: [recursive]
+  chunk_sizes: [3072]                                  # confirmed winner
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  enterprise_rag_mcp_query_refinement: [false]         # transfer winner, fixed
