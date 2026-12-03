@@ -24,6 +24,37 @@ from benchmark.reporting.models import BenchmarkResultExtended
 
 logger = logging.getLogger(__name__)
 
+_FALLBACK_TRACKING_URI = "sqlite:///mlflow.db"
+
+
+def resolve_tracking_uri() -> str:
+    """Resolve the MLflow tracking URI from the environment.
+
+    Only ``http://``/``https://`` URIs are probed for a reachable MLflow
+    server; if the probe fails, the repo-root SQLite store is used as a
+    fallback with a warning. Every other URI (``sqlite:``, ``file:``,
+    ``postgresql://``, ``databricks``, ...) is used as-is, without probing.
+    """
+    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+
+    if not tracking_uri.startswith(("http://", "https://")):
+        return tracking_uri
+
+    try:
+        import requests
+
+        requests.get(
+            f"{tracking_uri}/api/2.0/mlflow/experiments/search", timeout=2
+        )
+    except Exception:
+        logger.warning(
+            "MLflow server at %s unreachable, falling back to %s",
+            tracking_uri,
+            _FALLBACK_TRACKING_URI,
+        )
+        tracking_uri = _FALLBACK_TRACKING_URI
+    return tracking_uri
+
 
 def _env_flag(name: str, default: bool = False) -> bool:
     raw = os.getenv(name)
@@ -38,17 +69,13 @@ def setup_mlflow() -> str:
     Sets the experiment name to RAG-Benchmark. Called after setup_tracing()
     which handles the tracking URI.
     """
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
-
-    # Try server connection, fall back to SQLite. An explicitly configured
-    # SQLite URI is used as-is (tests pin one via conftest).
-    if not tracking_uri.startswith("sqlite"):
-        try:
-            import requests
-            requests.get(f"{tracking_uri}/api/2.0/mlflow/experiments/search", timeout=2)
-        except Exception:
-            tracking_uri = "sqlite:///mlflow.db"
-            mlflow.set_tracking_uri(tracking_uri)
+    configured_uri = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    # Try server connection for HTTP URIs, fall back to SQLite. Non-HTTP URIs
+    # (e.g. an explicitly configured SQLite URI, pinned by tests via conftest)
+    # are used as-is.
+    tracking_uri = resolve_tracking_uri()
+    if tracking_uri != configured_uri:
+        mlflow.set_tracking_uri(tracking_uri)
 
     if os.getenv("MLFLOW_ENABLE_SYSTEM_METRICS", "false").strip().lower() in (
         "1",
