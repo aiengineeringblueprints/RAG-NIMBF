@@ -52,11 +52,18 @@ yielded `None` and now yields a dict; no in-repo caller relied on `None`.
   red before their respective fix; includes no-double-counting for internal
   runs, LLM span type for external generate spans, trace-tag filtering
   identity, and fail-open tracing (broken trace writes never fail a sample).
-- Full suite: `pytest -q` → 1235 passed (local).
-- Spark verification pending: smoke run with
-  `RAGAS_ENABLED=false CUSTOM_METRICS_ENABLED=false`, tiny
-  `DATASET_SAMPLE_SIZE`, traces checked as trees with populated Tokens
-  column; full suite on the Spark.
+- Full suite: `pytest -q` → 1235 passed (local and on the Spark).
+- Spark smoke run `python -m benchmark.worker run
+  experiments/mlflow-tracing-smoke.yaml --run-dir results/run48-smoke`
+  (2 configs × 3 SQuAD samples, RAGAS/custom off): traces inspected via
+  `MlflowClient` against `sqlite:///mlflow.db` — one trace per sample, span
+  tree as documented (`adapter.generate` LLM, two `vector_search` rounds +
+  `rerank` for multi-hop, `generate_answer` LLM with
+  `mlflow.chat.tokenUsage` {308/9/317} and `mlflow.llm.model`
+  qwen3.8-27b), config runs report non-zero `total_tokens`, and traces
+  carry the `benchmark.config_name` / `benchmark.dataset_name` /
+  `benchmark.sample_index` tags. Internal runs correctly show **no**
+  tokenUsage on `adapter.generate` (no double-counting).
 
 ## Follow-ups
 
