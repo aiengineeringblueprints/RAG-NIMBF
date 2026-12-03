@@ -48,9 +48,11 @@ yielded `None` and now yields a dict; no in-repo caller relied on `None`.
 
 ## Verification
 
-- New tests at the runner/adapter seam (SQLite tracking store): 5 added, all
-  red before their respective fix.
-- Full suite: `pytest -q` → 1233 passed (local).
+- New tests at the runner/adapter seam (SQLite tracking store): 8 added, all
+  red before their respective fix; includes no-double-counting for internal
+  runs, LLM span type for external generate spans, trace-tag filtering
+  identity, and fail-open tracing (broken trace writes never fail a sample).
+- Full suite: `pytest -q` → 1235 passed (local).
 - Spark verification pending: smoke run with
   `RAGAS_ENABLED=false CUSTOM_METRICS_ENABLED=false`, tiny
   `DATASET_SAMPLE_SIZE`, traces checked as trees with populated Tokens
@@ -62,3 +64,8 @@ yielded `None` and now yields a dict; no in-repo caller relied on `None`.
   directly on this; scorers can now read tokens per sample.
 - Blueprint context-mode token reporting would require a Blueprint-side
   change and remains out of scope.
+- Review judgement calls accepted as-is: the token-usage dict passed through
+  `SampleTrace.adapter_call` is string-keyed (two call sites, typed carrier
+  deferred until a third appears); usage normalization appears in both
+  `benchmark/tracing.py` and the plugin's MCP adapter (separate codebases,
+  ADR 004 defers further unification).

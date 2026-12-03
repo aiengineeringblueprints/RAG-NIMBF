@@ -262,8 +262,10 @@ adapters:
 
 ```
 rag_sample            CHAIN      inputs: question · outputs: response · attrs: config name, dataset name, sample index, adapter, cached
-├─ adapter.generate   CHAIN      client-side span around the adapter call (adapter.retrieve for benchmark_stage=retrieve);
-│                                external adapters: mlflow.chat.tokenUsage from the adapter-reported usage
+├─ adapter.generate   LLM        client-side span around the adapter call; carries mlflow.chat.tokenUsage
+│                                (and mlflow.llm.model when the adapter reports it) for external adapters;
+│                                internal pipelines leave tokenUsage to their own LLM span (no double-counting)
+│                                (adapter.retrieve CHAIN for benchmark_stage=retrieve)
 │  ├─ vector_search   func       internal only; one per search round (multi-hop, hybrid dense leg)
 │  ├─ rerank          RERANKER   internal only, when a reranker is configured
 │  ├─ generate_answer LLM        internal / MCP context mode; mlflow.chat.tokenUsage + mlflow.llm.model
@@ -281,11 +283,20 @@ rag_sample            CHAIN      inputs: question · outputs: response · attrs:
   `mlflow.chat.tokenUsage` (input/output/total) and `mlflow.llm.model`
   (the config's `llm_model`). External adapters report tokens through
   `RagSystemOutput.input_tokens/output_tokens/total_tokens`; the runner
-  writes them onto the `adapter.generate` span as `mlflow.chat.tokenUsage`.
+  writes them onto the `adapter.generate` span — an LLM-type span for the
+  generate stage — as `mlflow.chat.tokenUsage` (plus `mlflow.llm.model` when
+  the adapter reports a model). Internal adapters mark themselves with
+  `traces_own_llm_span = True` so usage is not recorded twice: MLflow sums
+  tokenUsage across a trace's spans.
   The Enterprise RAG MCP adapter maps the Blueprint's MCP-trace `usage` into
   these fields, so MCP-on runs show non-zero `total_tokens` run metrics and
   traces; the Blueprint's non-MCP (context) path reports no usage — tokens
   stay 0 there (Blueprint-side limitation, out of scope here).
+- Traces carry `benchmark.config_name` / `benchmark.dataset_name` /
+  `benchmark.sample_index` both as root-span attributes and as trace tags,
+  so the UI's trace search can filter per config, dataset and question.
+- All trace writes (token usage attributes, trace tags) are fail-open: a
+  tracing failure is logged and never fails a benchmark sample.
 - External adapters are black boxes: their spans are client-side only.
 - Checkpoint-resumed samples are traced too (`benchmark.cached=true`).
 - Traces are recorded while the worker's parent run is active and are then

@@ -185,27 +185,39 @@ class SampleTrace:
         """Client-side span around the adapter call (internal or external).
 
         Yields a dict the caller may fill with the adapter's token usage
-        (``input_tokens``/``output_tokens``/``total_tokens``); it is written
-        to the span's ``mlflow.chat.tokenUsage`` attribute on exit, so the
-        trace carries the remote LLM's token counts (#48).
+        (``input_tokens``/``output_tokens``/``total_tokens`` and optionally
+        ``model``); it is written to the span's ``mlflow.chat.tokenUsage`` /
+        ``mlflow.llm.model`` attributes on exit, so external adapters — whose
+        LLM call is remote — still get a token-carrying generate span (#48).
+        Adapters that emit their own LLM span (internal pipeline) must not
+        fill it: MLflow sums tokenUsage across a trace's spans, so recording
+        usage twice would double-count.
         """
         if self._root is None:
             yield {}
             return
         stage = "retrieve" if retrieve_only else "generate"
         with mlflow.start_span(
-            name=f"adapter.{stage}", span_type=SpanType.CHAIN
+            name=f"adapter.{stage}",
+            span_type=SpanType.CHAIN if retrieve_only else SpanType.LLM,
         ) as span:
             usage: dict[str, int] = {}
             span.set_attributes({"rag.adapter": self._adapter_name, "rag.stage": stage})
             yield usage
-            if usage:
-                span.set_attributes({"mlflow.chat.tokenUsage": {
-                    "input_tokens": int(usage.get("input_tokens") or 0),
-                    "output_tokens": int(usage.get("output_tokens") or 0),
-                    "total_tokens": int(usage.get("total_tokens") or 0)
-                    or int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0),
-                }})
+            try:
+                if usage:
+                    input_tokens = int(usage.get("input_tokens") or 0)
+                    output_tokens = int(usage.get("output_tokens") or 0)
+                    span.set_attributes({"mlflow.chat.tokenUsage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "total_tokens": int(usage.get("total_tokens") or 0)
+                        or input_tokens + output_tokens,
+                    }})
+                    if usage.get("model"):
+                        span.set_attributes({"mlflow.llm.model": str(usage["model"])})
+            except Exception as exc:  # pragma: no cover - tracing must not fail runs
+                logger.warning("Recording adapter token usage on the trace failed: %s", exc)
 
     def record(
         self,
@@ -254,6 +266,18 @@ def trace_sample(
         handle = SampleTrace(root, question=question, adapter_name=adapter_name)
         yield handle
     handle.trace_id = root.trace_id
+    if handle.trace_id is not None:
+        # Trace tags (not span attributes) are what the UI's trace search
+        # filters on: config / dataset / sample identity (#48). Fail-open.
+        for key, value in (
+            ("benchmark.config_name", config_name),
+            ("benchmark.dataset_name", dataset_name),
+            ("benchmark.sample_index", str(index)),
+        ):
+            try:
+                mlflow.set_trace_tag(handle.trace_id, key, str(value))
+            except Exception as exc:  # pragma: no cover - best effort
+                logger.warning("Tagging trace %s failed: %s", handle.trace_id, exc)
 
 
 @contextmanager

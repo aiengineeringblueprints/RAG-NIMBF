@@ -254,9 +254,61 @@ def test_external_adapter_tokens_land_on_the_generate_span(tracking_store):
     assert len(traces) == len(SAMPLES)
     for trace in traces:
         (generate_span,) = [s for s in trace.data.spans if s.name == "adapter.generate"]
+        assert generate_span.span_type == "LLM"
         assert _usage_of(generate_span) == {
             "input_tokens": 7, "output_tokens": 3, "total_tokens": 10,
         }
+
+
+def test_internal_tokens_are_not_duplicated_onto_the_generate_span(
+    tracking_store, monkeypatch
+):
+    """The internal pipeline's LLM span is the only tokenUsage carrier.
+
+    MLflow sums tokenUsage across a trace's spans; recording the internal
+    adapter's usage on adapter.generate too would double-count (#48).
+    """
+    import benchmark.generation as gen
+
+    monkeypatch.setattr(
+        gen, "_call_with_streaming",
+        lambda llm, messages, callbacks: ("Paris", 0.01, 0.05,
+                                          {"input_tokens": 10, "output_tokens": 5}, None),
+    )
+    _inject(monkeypatch)
+
+    run_single_benchmark(_traced(), SAMPLES, corpus=CORPUS)
+
+    for trace in _traces(tracking_store):
+        (generate_span,) = [s for s in trace.data.spans if s.name == "adapter.generate"]
+        assert "mlflow.chat.tokenUsage" not in generate_span.attributes
+        (llm_span,) = [s for s in trace.data.spans if s.name == "generate_answer"]
+        assert "mlflow.chat.tokenUsage" in llm_span.attributes
+
+
+def test_tracing_failures_never_fail_the_benchmark(tracking_store, monkeypatch):
+    """A broken trace write after a successful generation is swallowed."""
+    import benchmark.generation as gen
+
+    class _BrokenSpan:
+        def set_attributes(self, attributes):
+            if "mlflow.chat.tokenUsage" in (attributes or {}):
+                raise RuntimeError("tracing backend exploded")
+
+    monkeypatch.setattr(
+        gen.mlflow, "get_current_active_span", lambda: _BrokenSpan()
+    )
+    monkeypatch.setattr(
+        gen, "_call_with_streaming",
+        lambda llm, messages, callbacks: ("Paris", 0.01, 0.05,
+                                          {"input_tokens": 10, "output_tokens": 5}, None),
+    )
+    _inject(monkeypatch)
+
+    result = run_single_benchmark(_traced(), SAMPLES, corpus=CORPUS)
+
+    assert len(result.per_sample) == len(SAMPLES)
+    assert all(s.answer for s in result.per_sample)
 
 
 def test_plain_string_contexts_become_documents(tracking_store):
@@ -328,6 +380,10 @@ def test_traces_are_tagged_with_config_dataset_and_sample(tracking_store):
         assert root.attributes["benchmark.config_name"] == "uniformity"
         assert root.attributes["benchmark.dataset_name"] == "unit-test"
         assert root.attributes["benchmark.sample_index"] == index
+        # Trace tags are what the UI's trace search filters on:
+        assert trace.info.tags["benchmark.config_name"] == "uniformity"
+        assert trace.info.tags["benchmark.dataset_name"] == "unit-test"
+        assert trace.info.tags["benchmark.sample_index"] == str(index)
 
 
 def test_traces_are_linked_to_the_config_run(
@@ -378,7 +434,9 @@ def test_real_mcp_agentic_adapter_traces_contexts_and_model_calls(tracking_store
     expected = [["first A", "first B"], ["second A", "second B"]]
     _assert_one_trace_per_sample_matching(tracking_store, result, expected)
     for trace in _traces(tracking_store):
-        assert len(_spans_of_type(trace, "LLM")) == 3
+        # adapter.generate + 3 agent_model_call rounds (adapter.generate is an
+        # LLM span since #48: it carries the remote LLM's token usage).
+        assert len(_spans_of_type(trace, "LLM")) == 4
 
 
 # ---------------------------------------------------------------------------
