@@ -1,0 +1,55 @@
+# EManual chunk-size follow-up: confirm the cs4096 winner and map the rest of
+# the trend curve. The overnight block f showed cs4096/co64 is the new best
+# cell (hit@1 0.240, hit@10 0.856 vs cs3072: 0.214/0.836).
+# Cells: cs4096/co64 re-run (stability confirmation) and the next trend points
+# cs6144/co64 and cs8192/co64. Note: 20 chunks at cs8192 is ~164k chars of
+# context per question — if the generator context window truncates, metrics
+# will show it and the trend is capped.
+# Base: nomic-embed-text, hybrid alpha 0.5, top-k 20, refinement off,
+# guardrails on, concise, qwen3.8-27b. retrieval_fetch_k pinned to 50.
+# RAGAS off (cost); rescore later with the pinned critic if needed.
+# Run on the Spark in a fresh run directory:
+#   scripts/run_blueprint_rag.sh results/Enterprise-RAG/transfer-emanual-chunk-confirm \
+#     experiments/transfer/emanual-chunk-confirm.yaml
+experiment_name: blueprint-emanual-chunk-confirm
+
+dataset:
+  name: ragbench
+  subset: emanual
+  split: train
+  sample_size: 500                 # capped by split size if smaller
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true     # no critic calls (gold_doc hit@k, refusal rate)
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [20]
+  chunking_strategies: [recursive]
+  chunk_sizes: [4096, 6144, 8192]                      # varied (winner 4096)
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  enterprise_rag_mcp_query_refinement: [false]         # transfer winner, fixed
