@@ -1,0 +1,62 @@
+# EManual MCP block o: answer-mode MCP — the corpus MCP server's answer tool
+# returns a final answer instead of evidence, so no retrieved contexts flow
+# into the framework generator. Benchmarks an MCP-only QA system end to end;
+# answer metrics (BERTScore, rouge_l) still apply, retrieval metrics are N/A.
+# Single cell; baseline is the context-mode agentic block n / internal runs.
+# Uses the exported EManual corpus (scripts/export_emanual_mcp.py).
+# RAGAS off (cost); rescore later if needed.
+experiment_name: blueprint-emanual-mcp-o-answer
+
+dataset:
+  name: jsonl-shared
+  path: datasets/emanual-mcp/questions.jsonl
+  corpus_path: datasets/emanual-mcp/corpus
+  sample_size: 500
+
+settings:
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  dataset_question_field: question
+  dataset_ground_truth_field: ground_truth
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+  mcp_transport: stdio
+  mcp_command: python
+  mcp_args_json:
+    - examples/corpus_mcp_server.py
+    - --corpus
+    - datasets/emanual-mcp/corpus
+    - --chunk-size
+    - "8192"
+    - --chunk-overlap
+    - "64"
+  mcp_execution_mode: fixed
+  mcp_tool_name: answer
+  mcp_question_argument: query
+  mcp_result_mode: answer
+  mcp_corpus_path: datasets/emanual-mcp/corpus
+  mcp_max_retries: 1
+  mcp_continue_on_error: true
+  mcp_enforce_fairness: true
+
+matrix:
+  rag_system_adapter: [mcp]
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_top_k: [20]
+  chunking_strategies: [recursive]
+  chunk_sizes: [8192]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]

@@ -1,0 +1,50 @@
+# EManual MCP block p: enterprise adapter decline judge. When enabled the
+# blueprint judges whether to decline unanswerable questions instead of
+# answering anyway; EManual contains unanswerable samples (answerable flag
+# from the RAGBench sentence labels). Single cell; the false baseline exists
+# in every previous run (chunk-confirm etc.).
+# Base: cs8192/co64 best cell, top-k 20, alpha 0.5, refinement off,
+# guardrails on. RAGAS off (cost); rescore later if needed.
+experiment_name: blueprint-emanual-mcp-p-decline
+
+dataset:
+  name: ragbench
+  subset: emanual
+  split: train
+  sample_size: 500
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  enterprise_rag_mcp_decline_judge: true
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [20]
+  chunking_strategies: [recursive]
+  chunk_sizes: [8192]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  enterprise_rag_mcp_query_refinement: [false]
