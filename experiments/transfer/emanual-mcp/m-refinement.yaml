@@ -1,0 +1,49 @@
+# EManual MCP block m: query-refinement interaction retest at the new best
+# chunk size. Refinement was only ever tested at cs2048 (off won there);
+# at cs8192 the interaction may flip. Cells: refinement off (baseline,
+# identical to the chunk-confirm winner) vs on.
+# Base: cs8192/co64, nomic-embed-text, hybrid alpha 0.5, top-k 20,
+# guardrails on, concise, qwen3.8-27b. retrieval_fetch_k pinned to 50.
+# RAGAS off (cost); rescore later if needed.
+experiment_name: blueprint-emanual-mcp-m-refinement
+
+dataset:
+  name: ragbench
+  subset: emanual
+  split: train
+  sample_size: 500
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [20]
+  chunking_strategies: [recursive]
+  chunk_sizes: [8192]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  enterprise_rag_mcp_query_refinement: [false, true]   # varied (axis under test)
