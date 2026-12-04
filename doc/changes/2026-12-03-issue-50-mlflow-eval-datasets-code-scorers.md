@@ -56,11 +56,26 @@ exact sample slice it evaluated.
 - `tests/test_mlflow_code_scorers.py` — unit tests for the three scorers +
   a seam test running `score_run_traces` (real `mlflow.genai.evaluate`) over
   a finished traced run.
-- `tests/test_mlflow_eval_dataset.py` — dataset registration/reuse/tags
-  against a real SQLite MLflow store.
+- `tests/test_mlflow_eval_dataset.py` — dataset registration/reuse/tags,
+  digest-mismatch versioning (changed questions/expectations register a
+  `_v<digest8>` variant) against a real SQLite MLflow store.
 - `tests/test_mlflow_scorers_cli.py` — re-score CLI (run routing, unknown
   scorer, manifest resolution via flag and `BENCHMARK_CONFIG_FILE`).
 - `tests/test_worker_mlflow_eval_50.py` — worker wiring: dataset registered
   once per sweep, config runs tagged, traced configs score with default code
   scorers.
 - `tests/test_config.py` — knob + env fallback tests per the config-knob rule.
+- Local suite: 1275 passed; remote Spark (141.39.193.218): 1275 passed in
+  214 s. Spark smoke run (`experiments/mlflow-tracing-smoke.yaml`, code
+  scorers only, `MLFLOW_EVAL_DATASET_ENABLED=true`): both config runs tagged
+  `mlflow_scorers=logged` with `mlflow_judge_gold_doc_hit_mean=1.0`,
+  `gold_doc_recall_mean=1.0`, `answer_match_mean=0.667` (~1.2–1.6 s judge
+  time, code scorers only); dataset `benchmark_squad__n3` created with 3
+  records and all `benchmark.*` tags.
+
+## Follow-ups
+
+- Native trace↔dataset-record association in `mlflow.genai.evaluate` (runs
+  are currently linked to the dataset via the `mlflow_eval_dataset` tag).
+- The `answer_match` code scorer is whole-word exact matching; fuzzy or
+  LLM-judged semantic matching stays with the gated LLM judges.

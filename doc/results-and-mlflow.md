@@ -485,12 +485,16 @@ as an MLflow GenAI evaluation dataset (`mlflow.genai.datasets`): one record
 per sample with `inputs = {"question": ...}` and the #43 expectations
 (`expected_response`, `expected_retrieved_context`). The dataset name
 encodes the sample identity — `benchmark_<dataset>_<subset>_n<size>` — and
-tags carry dataset name, subset, sample size and a digest of the questions,
-so a re-run with the same slice reuses (and re-tags) the existing dataset
-instead of creating a new version. Every config run is tagged
+tags carry dataset name, subset, sample size and a content digest of the
+questions **and** their expectations, so a re-run with the same slice
+reuses (and re-tags) the existing dataset instead of creating a new
+version. Changed content under the same name/subset/size registers a
+content-versioned variant (`<name>_v<digest8>`) rather than silently
+misrepresenting stale records. Every config run is tagged
 `mlflow_eval_dataset = <name>`, linking the run to its per-sample dataset in
-the UI's Datasets tab. Registration failures log a warning and never fail
-the sweep.
+the UI's Datasets tab (tag-based linkage; a native trace↔dataset-record
+association is a known follow-up). Registration failures log a warning and
+never fail the sweep.
 
 ### Re-scoring stored traces (issue #50)
 

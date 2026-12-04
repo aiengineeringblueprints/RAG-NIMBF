@@ -10,7 +10,6 @@ reuses the existing dataset.
 from __future__ import annotations
 
 import pytest
-import yaml
 from mlflow.exceptions import MlflowException
 from benchmark.mlflow_eval_dataset import (
     evaluation_dataset_name,
@@ -123,12 +122,33 @@ class TestRegisterEvalDataset:
             get_dataset("benchmark_missing")
         assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
 
+    def test_changed_content_registers_versioned_dataset(self, tracking_store):
+        from mlflow.genai.datasets import search_datasets
 
-def _write_manifest(tmp_path, **extra):
-    manifest = {
-        "dataset": {"name": "t2-ragbench", "subset": "FinQA", "sample_size": 2},
-        **extra,
-    }
-    path = tmp_path / "manifest.yaml"
-    path.write_text(yaml.safe_dump(manifest))
-    return path
+        config = _make_config(
+            dataset_name="t2-ragbench",
+            dataset_subset="FinQA",
+            dataset_sample_size=2,
+            mlflow_eval_dataset_enabled=True,
+        )
+        first = register_eval_dataset(config, SAMPLES, experiment_id=tracking_store)
+        changed = [{**SAMPLES[0], "ground_truth": "a different answer"}, *SAMPLES[1:]]
+        second = register_eval_dataset(config, changed, experiment_id=tracking_store)
+        assert first != second
+        assert second.startswith(first + "_v")
+        names = {d.name for d in search_datasets()}
+        assert {first, second} <= names
+
+    def test_same_content_reuses_base_dataset(self, tracking_store):
+        from mlflow.genai.datasets import search_datasets
+
+        config = _make_config(
+            dataset_name="t2-ragbench",
+            dataset_subset="FinQA",
+            dataset_sample_size=2,
+            mlflow_eval_dataset_enabled=True,
+        )
+        first = register_eval_dataset(config, SAMPLES, experiment_id=tracking_store)
+        again = register_eval_dataset(config, SAMPLES, experiment_id=tracking_store)
+        assert again == first
+        assert len(search_datasets()) == 1
