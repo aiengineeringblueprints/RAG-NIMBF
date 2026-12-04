@@ -270,17 +270,24 @@ def _error_feedback(name: str, message: str) -> Any:
     return Feedback(name=name, error=ValueError(message))
 
 
+def _gold_and_retrieved(trace: Any, expectations: Mapping[str, Any], name: str):
+    """Shared prep for the gold-document scorers: (gold, retrieved) or an error Feedback."""
+    gold = _gold_doc_uris(expectations)
+    if not gold:
+        return None, None, _error_feedback(name, "no expected_retrieved_context expectation")
+    return gold, set(retrieved_doc_ids(trace)), None
+
+
 def _build_gold_doc_hit() -> Any:
     """1.0 when at least one gold document was retrieved (hit@all)."""
     from mlflow.genai.scorers import scorer
 
     @scorer(name="gold_doc_hit")
     def gold_doc_hit_scorer(trace, expectations):
-        gold = _gold_doc_uris(expectations)
-        if not gold:
-            return _error_feedback("gold_doc_hit", "no expected_retrieved_context expectation")
-        retrieved = retrieved_doc_ids(trace)
-        return 1.0 if gold & set(retrieved) else 0.0
+        gold, retrieved, error = _gold_and_retrieved(trace, expectations, "gold_doc_hit")
+        if error is not None:
+            return error
+        return 1.0 if gold & retrieved else 0.0
 
     return gold_doc_hit_scorer
 
@@ -294,11 +301,10 @@ def _build_gold_doc_recall() -> Any:
 
     @scorer(name="gold_doc_recall")
     def gold_doc_recall_scorer(trace, expectations):
-        gold = _gold_doc_uris(expectations)
-        if not gold:
-            return _error_feedback("gold_doc_recall", "no expected_retrieved_context expectation")
-        retrieved = retrieved_doc_ids(trace)
-        return len(gold & set(retrieved)) / len(gold)
+        gold, retrieved, error = _gold_and_retrieved(trace, expectations, "gold_doc_recall")
+        if error is not None:
+            return error
+        return len(gold & retrieved) / len(gold)
 
     return gold_doc_recall_scorer
 
@@ -307,10 +313,10 @@ gold_doc_recall = _build_gold_doc_recall()
 
 
 def _build_answer_match() -> Any:
-    """1.0 when the normalized reference appears in the normalized answer."""
+    """1.0 when the normalized reference appears as a whole word/number in the answer."""
     from mlflow.genai.scorers import scorer
 
-    from benchmark.answer_match import normalize_answer
+    from benchmark.answer_match import answer_matches_normalized, normalize_answer
 
     @scorer(name="answer_match")
     def answer_match_scorer(outputs, expectations):
@@ -319,7 +325,8 @@ def _build_answer_match() -> Any:
             return _error_feedback("answer_match", "no expected_response expectation")
         response = (outputs or {}).get("response") if isinstance(outputs, Mapping) else outputs
         answer = normalize_answer(str(response or ""))
-        return 1.0 if normalize_answer(reference) in answer else 0.0
+        # Whole-word matching so "5" does not match "50" or "Paris" match "Parisian".
+        return 1.0 if answer_matches_normalized(answer, [[reference]]) else 0.0
 
     return answer_match_scorer
 

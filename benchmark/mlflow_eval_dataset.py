@@ -4,8 +4,10 @@ Registers the benchmark dataset once as an MLflow GenAI evaluation dataset
 (``mlflow.genai.datasets``) so per-sample scores stay comparable between
 config runs in the UI: every sample becomes a record with the question as
 input and the #43 ground truth (``sample_expectations``) as expectations.
-The dataset is versioned and tagged by dataset name, subset and sample
-size; repeated registrations reuse the existing dataset.
+The dataset is versioned and tagged by dataset name, subset, sample size and
+a content digest of questions + expectations; repeated registrations with the
+same content reuse the existing dataset, changed content registers a
+content-versioned variant instead of silently misrepresenting stale records.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 if TYPE_CHECKING:
     from config import BenchmarkConfig
@@ -35,11 +37,20 @@ def evaluation_dataset_name(config: BenchmarkConfig) -> str:
 
 
 def _samples_digest(samples: Sequence[dict[str, Any]]) -> str:
-    """Stable digest of the sample selection, for version comparison."""
+    """Stable digest of the sample selection AND its expectations, for version comparison."""
+    from benchmark.tracing import sample_expectations
+
     hasher = hashlib.sha256()
     for sample in samples:
+        expectations = sample_expectations(sample)
         hasher.update(str(sample.get("question")).encode("utf-8"))
         hasher.update(b"\x00")
+        hasher.update(str(expectations.get("expected_response")).encode("utf-8"))
+        hasher.update(b"\x00")
+        for ctx in expectations.get("expected_retrieved_context") or []:
+            if isinstance(ctx, Mapping):
+                hasher.update(str(ctx.get("doc_uri")).encode("utf-8"))
+                hasher.update(b"\x00")
     return hasher.hexdigest()[:16]
 
 
@@ -85,7 +96,6 @@ def register_eval_dataset(
     try:
         try:
             dataset = get_dataset(name)
-            logger.info("Reusing existing MLflow evaluation dataset %s", name)
         except Exception:
             dataset = create_dataset(
                 name=name,
@@ -96,6 +106,33 @@ def register_eval_dataset(
             logger.info(
                 "Registered MLflow evaluation dataset %s (%d samples)", name, len(samples)
             )
+        else:
+            stored = dict(dataset.tags or {}).get(TAG_DIGEST)
+            if stored and stored != tags[TAG_DIGEST]:
+                # Same name/subset/size but different content: never silently
+                # misrepresent stale records — register a content-versioned name.
+                versioned = f"{name}_v{tags[TAG_DIGEST][:8]}"
+                logger.warning(
+                    "MLflow evaluation dataset %s holds different samples "
+                    "(stored digest %s, current %s); registering %s instead",
+                    name, stored, tags[TAG_DIGEST], versioned,
+                )
+                name = versioned
+                try:
+                    dataset = get_dataset(versioned)
+                except Exception:
+                    dataset = create_dataset(
+                        name=versioned,
+                        experiment_id=[experiment_id] if experiment_id else None,
+                        tags=dict(tags),
+                    )
+                    dataset.merge_records(_records(samples))
+                    logger.info(
+                        "Registered MLflow evaluation dataset %s (%d samples)",
+                        versioned, len(samples),
+                    )
+            else:
+                logger.info("Reusing existing MLflow evaluation dataset %s", name)
         set_dataset_tags(dataset.dataset_id, dict(tags))
         return name
     except Exception as exc:

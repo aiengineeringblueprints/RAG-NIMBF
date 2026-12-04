@@ -4,7 +4,8 @@ The code scorers judge traces without any LLM: gold-document hit/recall
 compare the RETRIEVER span's document ids against the gold
 ``expected_retrieved_context`` expectations (issue #43), and
 ``answer_match`` compares the answer against ``expected_response`` with the
-shared answer normalization. They run through the same
+shared answer normalization and whole-word matching (from
+``benchmark/answer_match.py``). They run through the same
 ``mlflow.genai.evaluate`` path as the LLM judges (``score_run_traces``).
 """
 
@@ -111,6 +112,17 @@ class TestAnswerMatch:
             expectations={"expected_response": "Paris"},
         )
         assert _value(feedback) == 1.0
+
+    def test_partial_word_or_number_does_not_match(self):
+        # "Paris" must not match "Parisian"; "5" must not match "50".
+        assert _value(answer_match(
+            outputs={"response": "The Parisian tower."},
+            expectations={"expected_response": "Paris"},
+        )) == 0.0
+        assert _value(answer_match(
+            outputs={"response": "It cost 50 million."},
+            expectations={"expected_response": "5"},
+        )) == 0.0
 
     def test_missing_reference_scores_zero(self):
         feedback = answer_match(
