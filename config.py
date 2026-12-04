@@ -42,6 +42,17 @@ MLFLOW_SCORER_NAMES: tuple[str, ...] = (
 )
 
 
+# Deterministic code scorers (issue #50): judged without any LLM, directly
+# from the trace (RETRIEVER span doc ids, answer text) against the #43
+# expectations. Cheap, so they are on by default for traced runs;
+# MLFLOW_CODE_SCORERS="" turns them off.
+MLFLOW_CODE_SCORER_NAMES: tuple[str, ...] = (
+    "gold_doc_hit",
+    "gold_doc_recall",
+    "answer_match",
+)
+
+
 def _parse_list(value: str) -> list[str]:
     return [v.strip() for v in value.split(",") if v.strip()]
 
@@ -157,6 +168,13 @@ class BenchmarkConfig:
     # Post-run MLflow scorers judged by the critic LLM over the run's traces
     # (#44); empty = off. Metrics land as mlflow_judge_<name>_mean.
     mlflow_scorers: tuple[str, ...] = ()
+    # Deterministic code scorers over the run's traces (#50): no LLM, cheap,
+    # on by default for traced runs; empty = off. Same mlflow_judge_<name>_mean
+    # metrics as mlflow_scorers.
+    mlflow_code_scorers: tuple[str, ...] = MLFLOW_CODE_SCORER_NAMES
+    # Register the benchmark dataset once as an MLflow GenAI evaluation
+    # dataset (#50), so runs are comparable per question in the UI.
+    mlflow_eval_dataset_enabled: bool = False
     # Prompt template
     prompt_template: str = "concise"
     # Reranker
@@ -501,6 +519,16 @@ def validate_benchmark_config(config: BenchmarkConfig) -> BenchmarkConfig:
         raise ValueError(
             "mlflow_scorers score per-sample traces; set mlflow_tracing_enabled=true"
         )
+    unknown_code_scorers = [
+        s for s in config.mlflow_code_scorers if s not in MLFLOW_CODE_SCORER_NAMES
+    ]
+    if unknown_code_scorers:
+        raise ValueError(
+            f"Unknown mlflow_code_scorers: {', '.join(unknown_code_scorers)}. "
+            f"Available: {', '.join(MLFLOW_CODE_SCORER_NAMES)}"
+        )
+    if len(set(config.mlflow_code_scorers)) != len(config.mlflow_code_scorers):
+        raise ValueError("mlflow_code_scorers contains duplicate scorer names")
     if config.benchmark_stage not in {"all", "index", "query", "retrieve", "parsing"}:
         raise ValueError("benchmark_stage must be one of: all, index, query, retrieve, parsing")
     if config.benchmark_stage == "parsing" and not config.parser_adapter and not config.parser_plugin_module:
@@ -849,6 +877,15 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
     custom_metrics_enabled = _env_bool("CUSTOM_METRICS_ENABLED", True)
     mlflow_tracing_enabled = _env_bool("MLFLOW_TRACING_ENABLED", False)
     mlflow_scorers = parse_mlflow_scorers(os.getenv("MLFLOW_SCORERS", ""))
+    # Unset = default code scorers (cheap); set-but-empty explicitly turns
+    # them off.
+    raw_code_scorers = os.getenv("MLFLOW_CODE_SCORERS")
+    mlflow_code_scorers = (
+        MLFLOW_CODE_SCORER_NAMES
+        if raw_code_scorers is None
+        else parse_mlflow_scorers(raw_code_scorers)
+    )
+    mlflow_eval_dataset_enabled = _env_bool("MLFLOW_EVAL_DATASET_ENABLED", False)
     run_results_dir = os.getenv("BENCHMARK_RESULTS_DIR") or None
 
     # Per-role URLs (fall back to shared defaults when not set)
@@ -1360,6 +1397,8 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
                     custom_metrics_enabled=custom_metrics_enabled,
                     mlflow_tracing_enabled=mlflow_tracing_enabled,
                     mlflow_scorers=mlflow_scorers,
+                    mlflow_code_scorers=mlflow_code_scorers,
+                    mlflow_eval_dataset_enabled=mlflow_eval_dataset_enabled,
                     run_results_dir=run_results_dir,
                     reranker_model=reranker,
                     reranker_top_k=reranker_top_k,

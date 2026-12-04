@@ -549,45 +549,6 @@ def _classic_retriever_metric_means(rows: list[dict[str, Any]], k: int) -> dict[
     }
 
 
-def log_genai_eval(result: BenchmarkResultExtended) -> None:
-    """Log a GenAI evaluation dataset for the MLflow eval-monitor dashboard.
-
-    Creates an eval DataFrame from per-sample results and logs it via
-    mlflow.evaluate() with built-in scorers. This is additive — it does
-    not replace the RAGAS or custom metrics computation.
-    """
-    if not result.per_sample:
-        logger.warning("No per-sample data — skipping GenAI eval logging")
-        return
-
-    try:
-        import pandas as pd
-
-        eval_data = pd.DataFrame({
-            "inputs": [s.question for s in result.per_sample],
-            "predictions": [s.answer for s in result.per_sample],
-            "contexts": [list(s.contexts) for s in result.per_sample],
-            "ground_truth": [s.ground_truth for s in result.per_sample],
-        })
-
-        with mlflow.start_run(
-            run_name=_make_run_name(result) + "_eval",
-            tags=_make_tags(result),
-            nested=bool(mlflow.active_run()),
-        ):
-            eval_result = mlflow.evaluate(
-                data=eval_data,
-                targets="ground_truth",
-                predictions="predictions",
-                evaluators="default",
-            )
-            logger.info(
-                "GenAI eval logged: %s metrics", len(eval_result.metrics)
-            )
-    except Exception as e:
-        logger.warning("GenAI eval logging failed (non-fatal): %s", e)
-
-
 def log_plots_to_mlflow(results_dir: Path, run_name_prefix: str = "plots") -> None:
     """Backward-compatible wrapper for aggregate artifact logging."""
     log_aggregate_artifacts_to_mlflow(results_dir, run_name=run_name_prefix)

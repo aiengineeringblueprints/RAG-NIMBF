@@ -354,6 +354,10 @@ Opt-in (issue #44). After a config run is logged, the worker scores that
 run's traces with MLflow scorers — **no pipeline re-run**: answers, RETRIEVER
 documents and ground-truth expectations all come from the stored traces.
 
+Since issue #50 the post-run scoring step runs for every traced config run:
+deterministic **code scorers** (below) are on by default and need no LLM,
+while LLM judges remain opt-in via `mlflow_scorers`.
+
 ```yaml
 settings:
   mlflow_tracing_enabled: true    # required: scorers read the traces
@@ -453,6 +457,56 @@ RAGAS — use a small `sample_size` for sweeps.
 
 Smoke manifests: `experiments/mlflow-scorers-smoke.yaml` (all scorers),
 `experiments/answer-correctness-smoke.yaml` (`correctness` vs. `answer_correctness`).
+
+### Code scorers (issue #50)
+
+Deterministic scorers judged in plain code — no critic LLM, no cost. They run
+by default on every traced config run (default
+`mlflow_code_scorers = gold_doc_hit,gold_doc_recall,answer_match`; env
+`MLFLOW_CODE_SCORERS`, blank = off), mixed into the same post-run scoring
+step as the LLM judges and reported under the same
+`mlflow_judge_<name>_mean` metrics and trace assessments.
+
+| Name | Score | Reads |
+|---|---|---|
+| `gold_doc_hit` | 1.0 when at least one gold document was retrieved, else 0.0 | RETRIEVER span ids vs. `expected_retrieved_context` |
+| `gold_doc_recall` | fraction of gold documents retrieved | same |
+| `answer_match` | 1.0 when the normalized reference appears in the normalized answer | `expected_response` vs. root-span `response` |
+
+Traces missing the needed expectation (no gold documents, no reference
+answer) get an errored assessment — they are skipped by the mean, not scored
+as 0. Untraced configs skip the whole scoring step.
+
+### Evaluation datasets (issue #50)
+
+With `mlflow_eval_dataset_enabled` (env `MLFLOW_EVAL_DATASET_ENABLED`,
+default `false`), the worker registers the benchmark dataset once per sweep
+as an MLflow GenAI evaluation dataset (`mlflow.genai.datasets`): one record
+per sample with `inputs = {"question": ...}` and the #43 expectations
+(`expected_response`, `expected_retrieved_context`). The dataset name
+encodes the sample identity — `benchmark_<dataset>_<subset>_n<size>` — and
+tags carry dataset name, subset, sample size and a digest of the questions,
+so a re-run with the same slice reuses (and re-tags) the existing dataset
+instead of creating a new version. Every config run is tagged
+`mlflow_eval_dataset = <name>`, linking the run to its per-sample dataset in
+the UI's Datasets tab. Registration failures log a warning and never fail
+the sweep.
+
+### Re-scoring stored traces (issue #50)
+
+Score traces of already-finished runs with a new scorer mix — the pipeline
+is not re-run:
+
+```bash
+python -m benchmark.mlflow_scorers <RUN_ID> [<RUN_ID> ...] \
+    --scorers gold_doc_hit,answer_match,correctness \
+    --manifest experiments/<name>.yaml
+```
+
+Code scorers need no critic LLM; LLM judge names use the manifest's critic
+settings. `--manifest` defaults to `BENCHMARK_CONFIG_FILE`. Metrics are
+logged on each run; re-running with different scorers overwrites
+`mlflow_judge_<name>_mean` for those names and leaves others untouched.
 
 ## MLflow DB maintenance
 

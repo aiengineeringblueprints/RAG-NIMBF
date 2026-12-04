@@ -14,6 +14,7 @@ import mlflow
 from rich.console import Console
 
 from config import BenchmarkConfig
+from benchmark.mlflow_eval_dataset import register_eval_dataset
 from benchmark.mlflow_scorers import score_config_run
 from benchmark.orchestration.runner import _stage_timer, run_single_benchmark
 from benchmark.parsing.evaluation import (
@@ -196,6 +197,7 @@ class ExperimentWorker:
             else _nullcontext()
         )
         with parent_context:
+            eval_dataset_name = _register_eval_dataset(self.configs[0], data)
             for index, config in enumerate(self.configs, start=1):
                 console.print(f"\n[bold cyan]Worker config {index}/{len(self.configs)}[/bold cyan]")
 
@@ -256,9 +258,14 @@ class ExperimentWorker:
                             reproducibility_dir=reproducibility_dir,
                             nested=True,
                         )
-                        if run_id and config.mlflow_scorers:
+                        if run_id and (config.mlflow_scorers or config.mlflow_code_scorers):
                             score_config_run(run_id, config)
                         config_run_ids[config.name] = run_id
+                        if eval_dataset_name:
+                            # Tag the config run, not the active (parent) run.
+                            mlflow.MlflowClient().set_tag(
+                                run_id, "mlflow_eval_dataset", eval_dataset_name
+                            )
                     progress.mark_completed(
                         config, result_path, mlflow_run_id=config_run_ids[config.name]
                     )
@@ -368,6 +375,23 @@ def _load_data_once(config: BenchmarkConfig) -> tuple[list[dict], list[dict] | N
                 split=config.dataset_split,
             )
     return data, corpus, load_stage.get("load_data", 0.0)
+
+
+def _register_eval_dataset(
+    config: BenchmarkConfig, data: list[dict]
+) -> str | None:
+    """Register the sweep's dataset as a GenAI evaluation dataset (#50).
+
+    Runs inside the parent MLflow run so the dataset is attached to this
+    experiment. Non-fatal by design.
+    """
+    if not config.mlflow_eval_dataset_enabled:
+        return None
+    experiment_id = None
+    active = mlflow.active_run()
+    if active is not None:
+        experiment_id = active.info.experiment_id
+    return register_eval_dataset(config, data, experiment_id=experiment_id)
 
 
 def _resource_monitor_for(run_dir: Path, config: BenchmarkConfig) -> ResourceMonitor | None:

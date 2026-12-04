@@ -239,6 +239,103 @@ def _build_answer_correctness(endpoint: JudgeEndpoint) -> Any:
     return answer_correctness_scorer(claims_judge)
 
 
+# ── Deterministic code scorers (issue #50) ────────────────────────────
+
+
+def retrieved_doc_ids(trace: Any) -> list[str]:
+    """Document ids the RETRIEVER span handed to the generator, in order."""
+    ids: list[str] = []
+    for span in getattr(trace.data, "spans", []) or []:
+        if span.span_type != "RETRIEVER":
+            continue
+        for document in span.outputs or []:
+            doc_id = document.get("id") if isinstance(document, Mapping) else getattr(document, "id", None)
+            if doc_id:
+                ids.append(str(doc_id))
+    return ids
+
+
+def _gold_doc_uris(expectations: Mapping[str, Any]) -> set[str]:
+    contexts = (expectations or {}).get("expected_retrieved_context") or []
+    return {
+        str(ctx["doc_uri"])
+        for ctx in contexts
+        if isinstance(ctx, Mapping) and ctx.get("doc_uri")
+    }
+
+
+def _error_feedback(name: str, message: str) -> Any:
+    from mlflow.entities import Feedback
+
+    return Feedback(name=name, error=ValueError(message))
+
+
+def _build_gold_doc_hit() -> Any:
+    """1.0 when at least one gold document was retrieved (hit@all)."""
+    from mlflow.genai.scorers import scorer
+
+    @scorer(name="gold_doc_hit")
+    def gold_doc_hit_scorer(trace, expectations):
+        gold = _gold_doc_uris(expectations)
+        if not gold:
+            return _error_feedback("gold_doc_hit", "no expected_retrieved_context expectation")
+        retrieved = retrieved_doc_ids(trace)
+        return 1.0 if gold & set(retrieved) else 0.0
+
+    return gold_doc_hit_scorer
+
+
+gold_doc_hit = _build_gold_doc_hit()
+
+
+def _build_gold_doc_recall() -> Any:
+    """Fraction of gold documents retrieved (recall@all)."""
+    from mlflow.genai.scorers import scorer
+
+    @scorer(name="gold_doc_recall")
+    def gold_doc_recall_scorer(trace, expectations):
+        gold = _gold_doc_uris(expectations)
+        if not gold:
+            return _error_feedback("gold_doc_recall", "no expected_retrieved_context expectation")
+        retrieved = retrieved_doc_ids(trace)
+        return len(gold & set(retrieved)) / len(gold)
+
+    return gold_doc_recall_scorer
+
+
+gold_doc_recall = _build_gold_doc_recall()
+
+
+def _build_answer_match() -> Any:
+    """1.0 when the normalized reference appears in the normalized answer."""
+    from mlflow.genai.scorers import scorer
+
+    from benchmark.answer_match import normalize_answer
+
+    @scorer(name="answer_match")
+    def answer_match_scorer(outputs, expectations):
+        reference = str((expectations or {}).get("expected_response") or "").strip()
+        if not reference:
+            return _error_feedback("answer_match", "no expected_response expectation")
+        response = (outputs or {}).get("response") if isinstance(outputs, Mapping) else outputs
+        answer = normalize_answer(str(response or ""))
+        return 1.0 if normalize_answer(reference) in answer else 0.0
+
+    return answer_match_scorer
+
+
+answer_match = _build_answer_match()
+
+
+# Name → zero-argument builder; SCORER_FACTORIES wraps these so the shared
+# build_scorers path works unchanged.
+_CODE_SCORER_BUILDERS: dict[str, Callable[[], Any]] = {
+    "gold_doc_hit": _build_gold_doc_hit,
+    "gold_doc_recall": _build_gold_doc_recall,
+    "answer_match": _build_answer_match,
+}
+
+
 # Keys mirror config.MLFLOW_SCORER_NAMES.
 SCORER_FACTORIES: dict[str, ScorerFactory] = {
     "retrieval_groundedness": _builtin("RetrievalGroundedness"),
@@ -251,6 +348,13 @@ SCORER_FACTORIES: dict[str, ScorerFactory] = {
     "ragas_context_precision": _ragas("ContextPrecision"),
     "ragas_context_recall": _ragas("ContextRecall"),
     "ragas_factual_correctness": _ragas("FactualCorrectness"),
+    # Deterministic code scorers (issue #50): no LLM, they judge the trace
+    # against the #43 expectations directly. The factory signature keeps the
+    # shared build path; the endpoint is simply unused.
+    **{
+        name: (lambda builder: lambda _endpoint: builder())(builder)
+        for name, builder in _CODE_SCORER_BUILDERS.items()
+    },
 }
 
 
@@ -359,14 +463,94 @@ def _evaluate(
 def score_config_run(run_id: str, config: BenchmarkConfig) -> dict[str, float]:
     """Run the config's selected scorers on its logged run (no-op when none).
 
-    Never raises: the config already completed, so a judge-side problem must
-    not mark it failed.
+    Code scorers (#50) run whenever tracing produced traces; LLM judges only
+    when configured. Never raises: the config already completed, so a
+    judge-side problem must not mark it failed.
     """
-    if not config.mlflow_scorers:
+    if not config.mlflow_tracing_enabled:
+        return {}
+    names = tuple(dict.fromkeys(config.mlflow_code_scorers + config.mlflow_scorers))
+    if not names:
         return {}
     try:
         endpoint = resolve_judge_endpoint(config)
     except Exception as exc:
         logger.warning("MLflow scorers skipped for run %s (non-fatal): %s", run_id, exc)
         return {}
-    return score_run_traces(run_id, config.mlflow_scorers, endpoint)
+    return score_run_traces(run_id, names, endpoint)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Re-score stored traces of finished runs (issue #50, CLI).
+
+    Usage:
+        python -m benchmark.mlflow_scorers RUN_ID [RUN_ID ...] \
+            --scorers gold_doc_hit,correctness \
+            [--manifest experiments/<name>.yaml]
+
+    The manifest (default: ``BENCHMARK_CONFIG_FILE``) supplies the critic LLM
+    settings for LLM-judge scorers; code scorers need none. Reads the runs'
+    logged traces — the RAG pipeline is not re-run.
+    """
+    import argparse
+
+    from config import MLFLOW_CODE_SCORER_NAMES, MLFLOW_SCORER_NAMES, parse_mlflow_scorers
+
+    parser = argparse.ArgumentParser(
+        prog="python -m benchmark.mlflow_scorers",
+        description=(
+            "Score the stored traces of finished benchmark runs without "
+            "re-running the pipeline."
+        ),
+    )
+    parser.add_argument("run_ids", nargs="+", help="MLflow run ids of config runs")
+    parser.add_argument(
+        "--scorers",
+        required=True,
+        help=(
+            "Comma-separated scorer names; code scorers "
+            f"({', '.join(MLFLOW_CODE_SCORER_NAMES)}) need no LLM, judge "
+            "names use the critic LLM from the manifest"
+        ),
+    )
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="Experiment manifest for the critic LLM settings (default: BENCHMARK_CONFIG_FILE)",
+    )
+    args = parser.parse_args(argv)
+
+    from benchmark.orchestration.matrix import (
+        build_configs_from_spec,
+        load_experiment_spec,
+    )
+    from benchmark.tracking import setup_mlflow
+    from benchmark.tracing import setup_tracing
+    from main import resolve_manifest_path
+
+    manifest_path = resolve_manifest_path(args.manifest)
+    if manifest_path is None:
+        parser.error("no manifest: pass --manifest or set BENCHMARK_CONFIG_FILE")
+
+    names = tuple(parse_mlflow_scorers(args.scorers))
+    known = set(MLFLOW_CODE_SCORER_NAMES) | set(MLFLOW_SCORER_NAMES)
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        parser.error(f"unknown scorers: {', '.join(unknown)}")
+
+    config = build_configs_from_spec(load_experiment_spec(manifest_path))[0]
+    tracking_uri = setup_tracing()
+    print(f"MLflow tracking: {tracking_uri}")
+    setup_mlflow()
+
+    endpoint = resolve_judge_endpoint(config)
+    for run_id in args.run_ids:
+        print(f"Scoring run {run_id}: {', '.join(names)}")
+        metrics = score_run_traces(run_id, names, endpoint)
+        for metric, value in sorted(metrics.items()):
+            print(f"  {metric} = {value:.4f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

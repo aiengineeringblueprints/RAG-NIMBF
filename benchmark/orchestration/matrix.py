@@ -357,6 +357,8 @@ def _coerce_field_value(key: str, value: Any) -> Any:
         return parse_ragas_metrics(value)
     if key == "mlflow_scorers":
         return parse_mlflow_scorers(value)
+    if key == "mlflow_code_scorers":
+        return parse_mlflow_scorers(value)
     if key in {
         "rag_managed_options_json",
         "experiment_metadata_json",
