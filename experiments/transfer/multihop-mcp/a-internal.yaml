@@ -1,0 +1,53 @@
+# MultiHop-RAG block a: internal baseline — does the internal pipeline's
+# iterative multi-hop retrieval (retrieval_multihop) help on queries that
+# need evidence from 2-4 articles? Also establishes the internal reference
+# the MCP blocks b/c are compared against (same 1000 seeded-mixed questions:
+# ~336 comparison, 314 inference, 233 temporal, 117 null).
+# Geometry follows experiments/enterprise-rag-multihop-rag.yaml:
+# cs512/co64, top-k 30, hybrid alpha 0.5, fetch_k 50.
+# Refinement pinned off (EManual verdict, blocks m); guardrails on.
+# RAGAS off (cost); rescore later if needed.
+experiment_name: blueprint-multihop-mcp-a-internal
+
+dataset:
+  name: jsonl-shared
+  path: datasets/multihop_rag/questions.jsonl
+  corpus_path: datasets/multihop_rag/corpus
+  sample_size: 1000
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  dataset_question_field: question
+  dataset_ground_truth_field: ground_truth
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  enterprise_rag_mcp_query_refinement: false
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [30]
+  chunking_strategies: [recursive]
+  chunk_sizes: [512]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  retrieval_multihop: [false, true]   # varied (axis under test)
