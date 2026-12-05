@@ -1,0 +1,52 @@
+# MultiHop-RAG block c: enterprise decline judge on a dataset that actually
+# needs it — 301 of 2556 MultiHop queries are null_query (no supporting
+# article; the correct behaviour is to decline). On EManual the judge had no
+# effect at ~3x runtime cost; here it should show up in refusal behaviour on
+# the ~117 null queries in the 1000-question sample.
+# Cells: decline_judge off vs on, single-hop base (multihop on/off is block
+# a's axis). RAGAS off (cost); rescore later if needed.
+experiment_name: blueprint-multihop-mcp-c-decline
+
+dataset:
+  name: jsonl-shared
+  path: datasets/multihop_rag/questions.jsonl
+  corpus_path: datasets/multihop_rag/corpus
+  sample_size: 1000
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  dataset_question_field: question
+  dataset_ground_truth_field: ground_truth
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  enterprise_rag_mcp_query_refinement: false
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [30]
+  chunking_strategies: [recursive]
+  chunk_sizes: [512]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  enterprise_rag_mcp_decline_judge: [false, true]   # varied (axis under test)
