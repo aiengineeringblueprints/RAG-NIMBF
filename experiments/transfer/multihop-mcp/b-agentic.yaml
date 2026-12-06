@@ -35,8 +35,10 @@ settings:
   mlflow_tracing_enabled: true
 
   # MCP server: local stdio process over the MultiHop-RAG corpus.
+  # Pinned to the venv interpreter: the runner may run without an activated
+  # venv, and there is no system `python` binary.
   mcp_transport: stdio
-  mcp_command: python
+  mcp_command: .venv/bin/python
   mcp_args_json:
     - examples/corpus_mcp_server.py
     - --corpus
