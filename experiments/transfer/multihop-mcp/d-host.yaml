@@ -1,0 +1,63 @@
+# MultiHop-RAG block d: the Enterprise RAG Blueprint as MCP host. The
+# Blueprint retrieves and answers itself and may call its configured MCP
+# servers as tools (enterprise_rag_mcp_enabled: true + retrieval: tool):
+# here the corpus MCP server (examples/corpus_mcp_server.py) serves the
+# MultiHop corpus, registered in the Blueprint's MCP_CONFIG_FILE
+# (~/.config/blueprint-bench/mcp_multihop_servers.json on the Spark).
+# Cells: MCP off (plain Blueprint RAG baseline) vs MCP on with retrieval as
+# a tool — the Blueprint's agent decides when to call search/lookup.
+# sample_size 500 (half of block a) because every MCP-on question costs
+# 4-5 Blueprint LLM calls; compare against the first 500 of block a's run.
+# Requires on the runner host: MCP_ENABLED=true and MCP_CONFIG_FILE in the
+# framework .env, and RAG_ADAPTER_MODULES/ENTERPRISE_RAG_BLUEPRINT_PATH set.
+# Geometry as the multihop series: cs512/co64, top-k 30, hybrid alpha 0.5,
+# fetch_k 50, refinement off. RAGAS off (cost); rescore later if needed.
+experiment_name: blueprint-multihop-mcp-d-host
+
+dataset:
+  name: jsonl-shared
+  path: datasets/multihop_rag/questions.jsonl
+  corpus_path: datasets/multihop_rag/corpus
+  sample_size: 500
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  dataset_question_field: question
+  dataset_ground_truth_field: ground_truth
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_roles: General
+  enterprise_rag_mcp_subject: benchmark
+  enterprise_rag_mcp_prompt_key: rag_source
+  enterprise_rag_mcp_timeout_seconds: 120
+  enterprise_rag_mcp_index_corpus: true
+  enterprise_rag_mcp_query_refinement: false
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [30]
+  chunking_strategies: [recursive]
+  chunk_sizes: [512]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  enterprise_rag_mcp_enabled: [false, true]   # varied (axis under test)
+  enterprise_rag_mcp_retrieval: [tool]
