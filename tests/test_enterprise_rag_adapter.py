@@ -17,6 +17,7 @@ from enum import Enum
 from unittest.mock import MagicMock
 
 import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
 
 
 class _FakePromptKey(str, Enum):
@@ -71,6 +72,7 @@ def fake_blueprint(monkeypatch):
 
 
 def test_supports_components(fake_blueprint):
+    from benchmark.adapters.components import ComponentBundle
     from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
     adapter = EnterpriseRagAdapter(MagicMock())
     caps = adapter.supports_components()
@@ -118,6 +120,7 @@ def test_prepare_routes_bundle_and_config(fake_blueprint):
 
 
 def test_prepare_defaults_top_k_when_missing(fake_blueprint):
+    from benchmark.adapters.components import ComponentBundle
     from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
     cfg = MagicMock()
     cfg.retrieval_top_k = None
@@ -131,6 +134,7 @@ def test_prepare_defaults_top_k_when_missing(fake_blueprint):
 
 
 def test_answer_normalizes_tuple_output(fake_blueprint):
+    from benchmark.adapters.components import ComponentBundle
     from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
 
     adapter = EnterpriseRagAdapter(MagicMock())
@@ -149,6 +153,7 @@ def test_answer_normalizes_tuple_output(fake_blueprint):
 
 
 def test_answer_returns_invalid_output_on_chain_failure(fake_blueprint):
+    from benchmark.adapters.components import ComponentBundle
     from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
 
     fake_blueprint["rag_chain"].side_effect = RuntimeError("upstream timeout")
@@ -165,6 +170,7 @@ def test_answer_returns_invalid_output_on_chain_failure(fake_blueprint):
 
 
 def test_answer_raises_if_not_prepared(fake_blueprint):
+    from benchmark.adapters.components import ComponentBundle
     from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
     adapter = EnterpriseRagAdapter(MagicMock())
     with pytest.raises(RuntimeError, match="prepare\\(\\) was not called"):
@@ -174,6 +180,7 @@ def test_answer_raises_if_not_prepared(fake_blueprint):
 def test_documents_from_dataset_uses_stamped_gold_doc_ids_as_source():
     """Framework gold IDs (issue 16) must match the source IDs the Blueprint
     adapter writes when indexing per-sample-context datasets."""
+    from benchmark.adapters.components import ComponentBundle
     from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
 
     data = [
@@ -398,6 +405,155 @@ class TestGoldDocIdEndToEnd:
 
         assert result.per_sample[0]["hit@1"] == 1.0
         assert result.metric_means["hit@10"] == 1.0
+
+
+# ── Token usage reporting (issue #71) ────────────────────────────────
+
+
+class _UsageChatModel(BaseChatModel):
+    """Fake chat model whose responses carry usage_metadata."""
+
+    usage: dict = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake-usage"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.messages import AIMessage
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        return ChatResult(
+            generations=[
+                ChatGeneration(
+                    message=AIMessage(content="ans", usage_metadata=dict(self.usage))
+                )
+            ]
+        )
+
+
+def test_prepare_wraps_chat_llm_in_token_counter(fake_blueprint):
+    """A Framework chat LLM is handed to load_chain wrapped in a token
+    counter, so every Blueprint LLM call (incl. query refinement) is counted."""
+    from benchmark.adapters.components import ComponentBundle
+    from benchmark.providers import _TokenCountingChatModel
+    from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
+
+    llm = _UsageChatModel()
+    adapter = EnterpriseRagAdapter(MagicMock())
+    adapter._replace_blueprint_index = MagicMock()
+    adapter.set_components(ComponentBundle(chunker=None, embedder=None, llm=llm))
+    adapter.prepare(MagicMock(), data=[])
+
+    _, kwargs = fake_blueprint["load_chain"].call_args
+    wrapped = kwargs["model"]
+    assert isinstance(wrapped, _TokenCountingChatModel)
+    assert wrapped._wrapped is llm
+
+
+def test_prepare_keeps_non_chat_llm_unwrapped(fake_blueprint):
+    """Non-chat placeholder LLMs (as in older tests) pass through unchanged."""
+    from benchmark.adapters.components import ComponentBundle
+    from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
+
+    adapter = EnterpriseRagAdapter(MagicMock())
+    adapter._replace_blueprint_index = MagicMock()
+    adapter.set_components(ComponentBundle(llm="FAKE_LLM"))
+    adapter.prepare(MagicMock(), data=[])
+
+    _, kwargs = fake_blueprint["load_chain"].call_args
+    assert kwargs["model"] == "FAKE_LLM"
+
+
+def test_answer_reports_token_usage_and_cost(fake_blueprint, monkeypatch):
+    """Tokens accumulated across every model call inside one answer are
+    reported on the RagSystemOutput, incl. estimated cost (#71)."""
+    from benchmark.costing import estimate_cost_usd
+    from benchmark.adapters.components import ComponentBundle
+    from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
+
+    monkeypatch.setenv("LLM_INPUT_COST_PER_1M_USD", "1.0")
+    monkeypatch.setenv("LLM_OUTPUT_COST_PER_1M_USD", "2.0")
+
+    llm = _UsageChatModel()
+    adapter = EnterpriseRagAdapter(MagicMock())
+    adapter._replace_blueprint_index = MagicMock()
+    adapter.set_components(ComponentBundle(llm=llm))
+    cfg = MagicMock()
+    adapter.prepare(cfg, data=[])
+
+    # Simulate the Blueprint calling the model twice (answer + query refinement)
+    wrapped = fake_blueprint["load_chain"].call_args.kwargs["model"]
+    fake_blueprint["rag_chain"].side_effect = lambda **_: (
+        wrapped.invoke("q"),
+        [str(wrapped.invoke("q"))],
+    )
+
+    out = adapter.answer({"question": "q"}, cfg)
+
+    assert out.input_tokens == 20
+    assert out.output_tokens == 10
+    assert out.total_tokens == 30
+    assert out.token_count == 10
+    assert out.estimated_cost_usd == pytest.approx(
+        estimate_cost_usd(model_name=None, input_tokens=20, output_tokens=10)
+    )
+
+
+def test_answer_resets_usage_between_samples(fake_blueprint):
+    """Token counters reset per answer, so usage is per sample."""
+    from benchmark.adapters.components import ComponentBundle
+    from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
+
+    llm = _UsageChatModel()
+    adapter = EnterpriseRagAdapter(MagicMock())
+    adapter._replace_blueprint_index = MagicMock()
+    adapter.set_components(ComponentBundle(llm=llm))
+    adapter.prepare(MagicMock(), data=[])
+
+    wrapped = fake_blueprint["load_chain"].call_args.kwargs["model"]
+    fake_blueprint["rag_chain"].side_effect = lambda **_: (
+        wrapped.invoke("q"),
+        None,
+    )
+
+    first = adapter.answer({"question": "q"}, MagicMock())
+    second = adapter.answer({"question": "q"}, MagicMock())
+
+    assert first.total_tokens == 15
+    assert second.total_tokens == 15
+
+
+def test_answer_without_usage_keeps_tokens_zero(fake_blueprint):
+    """A Blueprint LLM that reports no usage keeps token fields at 0 and
+    cost at None (regression dimension stays 'unavailable', not '0')."""
+    from benchmark.adapters.components import ComponentBundle
+    from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
+
+    class _NoUsage(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "fake-no-usage"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            from langchain_core.messages import AIMessage
+            from langchain_core.outputs import ChatGeneration, ChatResult
+
+            return ChatResult(
+                generations=[ChatGeneration(message=AIMessage(content="ans"))]
+            )
+
+    adapter = EnterpriseRagAdapter(MagicMock())
+    adapter._replace_blueprint_index = MagicMock()
+    adapter.set_components(ComponentBundle(llm=_NoUsage()))
+    adapter.prepare(MagicMock(), data=[])
+
+    out = adapter.answer({"question": "q"}, MagicMock())
+
+    assert out.total_tokens == 0
+    assert out.input_tokens == 0
+    assert out.output_tokens == 0
+    assert out.estimated_cost_usd is None
 
 
 def test_replace_blueprint_index_batches_above_chroma_max_batch_size(tmp_path, monkeypatch):
