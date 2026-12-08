@@ -339,7 +339,13 @@ class InProcessTransport:
         self._client = TestClient(app, raise_server_exceptions=False)
         self._client.timeout = timeout_seconds
         # Counts the Blueprint's own LLM calls on the legacy path (#71).
-        self.usage_window = install_legacy_usage_patch()
+        # Never patch when MCP is enabled: MCP tool calling needs the model's
+        # bind_tools flow untouched (usage comes from the MCP trace there).
+        self.usage_window = (
+            None
+            if bool(getattr(config, "enterprise_rag_mcp_enabled", False))
+            else install_legacy_usage_patch()
+        )
 
     def post(self, payload: dict[str, Any], headers: dict[str, str]) -> TransportResponse:
         response = self._client.post("/call_llm", json=payload, headers=headers)

@@ -44,8 +44,15 @@ reference adapter and the MCP adapter's legacy (non-MCP) path are covered.
     (computed from the trace usage) alongside the existing token fields.
   - On HTTP transports there is no in-process chokepoint, so legacy-path
     tokens stay 0 there (Blueprint-side usage reporting remains a follow-up).
-- `benchmark/providers.py` — `_TokenCountingChatModel.reset()` clears the
-  accrued counters (per-sample reset).
+  - The patch is never installed when MCP is enabled
+    (`enterprise_rag_mcp_enabled: true`): MCP tool calling needs the model's
+    `bind_tools` flow untouched, and usage comes from the MCP trace there.
+- `benchmark/providers.py`
+  - `_TokenCountingChatModel.reset()` clears the accrued counters
+    (per-sample reset).
+  - `_TokenCountingChatModel.bind_tools()` delegates tool binding to the
+    wrapped model and re-wraps the bound model, so MCP tool calling keeps
+    working even if a counting wrapper is in the call path.
 - Tests: `tests/test_enterprise_rag_adapter.py` (six new tests) and
   `tests/test_enterprise_rag_mcp_adapter.py` (five new tests): wrap-on-prepare,
   pass-through for non-chat LLMs, usage+cost accumulation, per-sample reset,

@@ -246,3 +246,30 @@ class TestTokenCountingChatModel:
         assert counter.input_tokens == 100
         assert counter.output_tokens == 50
         assert counter.total_tokens == 150
+
+    def test_bind_tools_delegates_and_keeps_counting(self):
+        """MCP tool calling must keep working through the wrapper: bind_tools
+        delegates to the inner model and the returned model still counts."""
+        inner = _FakeChatModel([
+            {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        ])
+        counter = _TokenCountingChatModel(inner)
+        bound_calls = {}
+
+        class _BoundModel(_FakeChatModel):
+            def bind_tools(self, tools, **kwargs):
+                bound_calls["tools"] = tools
+                return _TokenCountingChatModel(
+                    _FakeChatModel([
+                        {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10},
+                    ])
+                )
+
+        counter._wrapped = _BoundModel([])
+        bound = counter.bind_tools([{"name": "get_retention_policy"}])
+
+        assert bound_calls["tools"] == [{"name": "get_retention_policy"}]
+        assert isinstance(bound, _TokenCountingChatModel)
+        bound._generate([])
+        assert bound.input_tokens == 7
+        assert bound.total_tokens == 10
