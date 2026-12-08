@@ -232,6 +232,12 @@ class _TokenCountingChatModel(BaseChatModel):
     def _llm_type(self) -> str:
         return getattr(self._wrapped, "_llm_type", "token-counting-wrapper")
 
+    def reset(self) -> None:
+        """Zero the accumulated counters (start a new measurement window)."""
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.total_tokens = 0
+
     def _generate(
         self,
         messages: list[BaseMessage],

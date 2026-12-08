@@ -169,6 +169,34 @@ def test_answer_returns_invalid_output_on_chain_failure(fake_blueprint):
     assert "upstream timeout" in out.metadata[0]["error"]
 
 
+def test_failed_sample_keeps_accrued_token_usage(fake_blueprint, monkeypatch):
+    """If answer generation fails after query refinement already consumed
+    tokens, that usage still appears on the failed sample (#71)."""
+    from benchmark.adapters.components import ComponentBundle
+    from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter
+
+    monkeypatch.setenv("LLM_INPUT_COST_PER_1M_USD", "1.0")
+    monkeypatch.setenv("LLM_OUTPUT_COST_PER_1M_USD", "2.0")
+    def _refine_then_fail(*args, **kwargs):
+        # Query refinement (counted), then answer generation blows up.
+        adapter._token_counter.invoke("refine")
+        raise RuntimeError("upstream timeout")
+
+    fake_blueprint["rag_chain"].side_effect = _refine_then_fail
+    adapter = EnterpriseRagAdapter(MagicMock())
+    adapter._replace_blueprint_index = MagicMock()
+    adapter.set_components(ComponentBundle(llm=_UsageChatModel()))
+    adapter.prepare(MagicMock(), data=[])
+
+    out = adapter.answer({"question": "x"}, MagicMock())
+
+    assert out.answer_valid is False
+    assert out.input_tokens == 10
+    assert out.output_tokens == 5
+    assert out.total_tokens == 15
+    assert out.estimated_cost_usd == pytest.approx(10 / 1e6 * 1.0 + 5 / 1e6 * 2.0)
+
+
 def test_answer_raises_if_not_prepared(fake_blueprint):
     from benchmark.adapters.components import ComponentBundle
     from examples.enterprise_rag_plugin.adapter import EnterpriseRagAdapter

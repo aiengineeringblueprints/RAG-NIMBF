@@ -29,6 +29,7 @@ import logging
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -238,9 +239,7 @@ class EnterpriseRagAdapter:
         if self._token_counter is not None:
             # Per-sample usage: reset so query refinement calls of earlier
             # samples cannot leak into this one (issue #71).
-            self._token_counter.input_tokens = 0
-            self._token_counter.output_tokens = 0
-            self._token_counter.total_tokens = 0
+            self._token_counter.reset()
         t0 = time.perf_counter()
         try:
             answer_str, sources = rag_chain(
@@ -252,11 +251,17 @@ class EnterpriseRagAdapter:
         except Exception as exc:
             elapsed = time.perf_counter() - t0
             log.warning("Enterprise RAG answer failed: %s", exc)
-            return RagSystemOutput(
-                answer="",
-                contexts=[],
-                metadata=[{"error": str(exc), "error_type": type(exc).__name__}],
-                total_seconds=elapsed,
+            # Keep the usage already accrued (e.g. query refinement) so a
+            # failed sample still shows what it cost (issue #71).
+            return replace(
+                _output_with_token_usage(
+                    self,
+                    answer="",
+                    contexts=[],
+                    metadata=[{"error": str(exc), "error_type": type(exc).__name__}],
+                    total_seconds=elapsed,
+                    config=config,
+                ),
                 answer_valid=False,
             )
         elapsed = time.perf_counter() - t0

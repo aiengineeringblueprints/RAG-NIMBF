@@ -12,6 +12,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
 
 from examples.enterprise_rag_plugin import mcp_adapter
 from examples.enterprise_rag_plugin.mcp_adapter import (
@@ -336,11 +337,7 @@ def test_mcp_only_request_disables_blueprint_retrieval():
 
 
 def test_blueprint_usage_fills_rag_system_output_tokens():
-    """Blueprint `usage` feeds RagSystemOutput token fields (#48).
-
-    Run metrics (`total_tokens`) and the per-sample trace read these fields;
-    the legacy (non-MCP) path returns no usage, so tokens stay 0 there.
-    """
+    """Blueprint `usage` feeds RagSystemOutput token fields (#48)."""
     body = _blueprint_body([])
     body["mcp"]["usage"] = {"model_calls": 3, "input_tokens": 1200, "output_tokens": 80}
     adapter, _ = _adapter(TransportResponse(200, body))
@@ -356,6 +353,161 @@ def test_blueprint_usage_fills_rag_system_output_tokens():
     legacy_out = legacy_adapter.answer({"question": "q", "metadata": {}}, legacy_adapter.config)
     assert legacy_out.input_tokens == 0
     assert legacy_out.total_tokens == 0
+
+
+# ── Legacy-path token usage via the load_llm_model chokepoint (#71) ──
+
+
+class _UsageChatModel(BaseChatModel):
+    """Fake chat model whose responses carry usage_metadata."""
+
+    usage: dict = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake-usage"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.messages import AIMessage
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        return ChatResult(
+            generations=[
+                ChatGeneration(
+                    message=AIMessage(content="ans", usage_metadata=dict(self.usage))
+                )
+            ]
+        )
+
+
+def test_usage_window_accumulates_across_wrapped_models():
+    """Refinement + answer calls each get their own wrapper; the window sums."""
+    from examples.enterprise_rag_plugin.mcp_adapter import _LegacyUsageWindow
+
+    window = _LegacyUsageWindow()
+    first = window.wrap(_UsageChatModel())
+    second = window.wrap(_UsageChatModel())
+    first.invoke("refine")
+    second.invoke("answer")
+
+    assert window.usage() == (20, 10, 30)
+
+    window.reset()
+    assert window.usage() == (0, 0, 0)
+
+
+def test_usage_window_passes_non_chat_models_through():
+    from examples.enterprise_rag_plugin.mcp_adapter import _LegacyUsageWindow
+
+    window = _LegacyUsageWindow()
+    sentinel = object()
+    assert window.wrap(sentinel) is sentinel
+
+
+def test_install_patch_counts_every_load_llm_model_call(monkeypatch):
+    """install_legacy_usage_patch wraps the Blueprint's load_llm_model so
+    every per-request call (answer, refinement, guardrails) is counted, and
+    is idempotent across transports."""
+    import sys
+    import types
+
+    from examples.enterprise_rag_plugin.mcp_adapter import install_legacy_usage_patch
+
+    fake_module = types.ModuleType("handle_llms_fake")
+    fake_module.load_llm_model = lambda source="openai": _UsageChatModel()
+    monkeypatch.setitem(sys.modules, "handle_llms_fake", fake_module)
+
+    monkeypatch.setattr(
+        "examples.enterprise_rag_plugin.mcp_adapter._HANDLE_LLM_MODULE", "handle_llms_fake"
+    )
+    window = install_legacy_usage_patch()
+    assert window is not None
+
+    # Two Blueprint calls within one request (query refinement + answer).
+    fake_module.load_llm_model("openai").invoke("refine")
+    fake_module.load_llm_model("openai").invoke("answer")
+    assert window.usage() == (20, 10, 30)
+
+    # A second transport must reuse the already-installed window.
+    assert install_legacy_usage_patch() is window
+
+    window.reset()
+    assert window.usage() == (0, 0, 0)
+
+
+class _LegacyUsageTransport(FakeTransport):
+    """FakeTransport that mimics the in-process Blueprint making LLM calls."""
+
+    def __init__(self, response, window):
+        super().__init__(response)
+        self.usage_window = window
+
+    def post(self, payload, headers):
+        # Query refinement, then the answer chain (usage > one call).
+        self.usage_window.wrap(_UsageChatModel()).invoke("refine")
+        self.usage_window.wrap(_UsageChatModel()).invoke("answer")
+        return super().post(payload, headers)
+
+
+def test_legacy_answer_reports_counted_token_usage_and_cost(monkeypatch):
+    """On the legacy (non-MCP) in-process path, usage counted at the
+    load_llm_model chokepoint fills token fields + cost (#71)."""
+    from examples.enterprise_rag_plugin.mcp_adapter import _LegacyUsageWindow
+
+    monkeypatch.setenv("LLM_INPUT_COST_PER_1M_USD", "1.0")
+    monkeypatch.setenv("LLM_OUTPUT_COST_PER_1M_USD", "2.0")
+
+    window = _LegacyUsageWindow()
+    transport = _LegacyUsageTransport(TransportResponse(200, _blueprint_body([])), window)
+    adapter = EnterpriseRagMcpAdapter(
+        _config(enterprise_rag_mcp_enabled=False),
+        transport=transport,
+        identity_secret=SECRET,
+    )
+    adapter.prepare(adapter.config, data=[])
+
+    out = adapter.answer({"question": "q", "metadata": {}}, adapter.config)
+
+    assert out.input_tokens == 20
+    assert out.output_tokens == 10
+    assert out.total_tokens == 30
+    assert out.estimated_cost_usd == pytest.approx(20 / 1e6 * 1.0 + 10 / 1e6 * 2.0)
+
+
+def test_legacy_usage_resets_between_samples():
+    from examples.enterprise_rag_plugin.mcp_adapter import _LegacyUsageWindow
+
+    window = _LegacyUsageWindow()
+    transport = _LegacyUsageTransport(
+        TransportResponse(200, _blueprint_body([])), window
+    )
+    transport.responses.append(TransportResponse(200, _blueprint_body([])))
+    adapter = EnterpriseRagMcpAdapter(
+        _config(enterprise_rag_mcp_enabled=False),
+        transport=transport,
+        identity_secret=SECRET,
+    )
+    adapter.prepare(adapter.config, data=[])
+
+    first = adapter.answer({"question": "q1", "metadata": {}}, adapter.config)
+    second = adapter.answer({"question": "q2", "metadata": {}}, adapter.config)
+
+    assert first.total_tokens == 30
+    assert second.total_tokens == 30
+
+
+def test_mcp_usage_also_gets_estimated_cost(monkeypatch):
+    """The MCP-trace usage path reports estimated cost from the same
+    pricing config as the legacy path (#71)."""
+    monkeypatch.setenv("LLM_INPUT_COST_PER_1M_USD", "1.0")
+    monkeypatch.setenv("LLM_OUTPUT_COST_PER_1M_USD", "2.0")
+
+    body = _blueprint_body([])
+    body["mcp"]["usage"] = {"model_calls": 1, "input_tokens": 1000, "output_tokens": 100}
+    adapter, _ = _adapter(TransportResponse(200, body))
+    out = adapter.answer({"question": "q", "metadata": {}}, adapter.config)
+
+    assert out.estimated_cost_usd == pytest.approx(1000 / 1e6 * 1.0 + 100 / 1e6 * 2.0)
 
 
 def test_declines_and_forbidden_values_feed_metrics():
