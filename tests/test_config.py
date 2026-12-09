@@ -451,6 +451,77 @@ class TestGetAllCombinations:
             get_all_combinations()
 
     @patch.dict(os.environ, {
+        "LLM_MODELS": "test",
+        "EMBEDDING_MODELS": "emb",
+        "CHUNK_SIZES": "0",
+        "CHUNK_OVERLAPS": "0",
+        "CHUNKING_STRATEGIES": "recursive",
+    }, clear=False)
+    def test_chunk_size_zero_whole_document_allowed(self):
+        # chunk_size 0 is the whole-document sentinel (mirrors corpus_mcp_server
+        # --chunk-size 0): allowed with overlap 0, and the config name records it.
+        configs = get_all_combinations()
+        assert configs[0].chunk_size == 0
+        assert configs[0].chunk_overlap == 0
+        assert "_cs0_co0" in configs[0].name
+
+    @patch.dict(os.environ, {
+        "LLM_MODELS": "test",
+        "EMBEDDING_MODELS": "emb",
+        "CHUNK_SIZES": "0",
+        "CHUNK_OVERLAPS": "64",
+        "CHUNKING_STRATEGIES": "recursive",
+    }, clear=False)
+    def test_chunk_size_zero_with_overlap_raises(self):
+        # Whole documents cannot overlap — only overlap 0 is valid with size 0.
+        with pytest.raises(ValueError, match="chunk_overlap"):
+            get_all_combinations()
+
+
+class TestManifestWholeDocumentChunking:
+    def test_manifest_chunk_size_zero_expands(self):
+        # The whole-document sentinel must survive the manifest path too:
+        # matrix-level validation (build_configs_from_spec) mirrors the
+        # env-grid rules, so block-e-style manifests expand to both cells.
+        from types import SimpleNamespace
+
+        from benchmark.orchestration.matrix import build_configs_from_spec
+
+        spec = SimpleNamespace(
+            name="whole-doc",
+            dataset={"name": "jsonl-shared"},
+            matrix={
+                "chunking_strategies": ["recursive"],
+                "chunk_sizes": [0],
+                "chunk_overlaps": [0],
+                "mcp_execution_mode": ["fixed", "agentic"],
+            },
+            settings={},
+        )
+        configs = build_configs_from_spec(spec)
+        assert len(configs) == 2
+        assert all(c.chunk_size == 0 and c.chunk_overlap == 0 for c in configs)
+        assert all("_cs0_co0" in c.name for c in configs)
+
+    def test_manifest_chunk_size_zero_with_overlap_raises(self):
+        from types import SimpleNamespace
+
+        from benchmark.orchestration.matrix import build_configs_from_spec
+
+        spec = SimpleNamespace(
+            name="whole-doc-overlap",
+            dataset={"name": "jsonl-shared"},
+            matrix={
+                "chunking_strategies": ["recursive"],
+                "chunk_sizes": [0],
+                "chunk_overlaps": [64],
+            },
+            settings={},
+        )
+        with pytest.raises(ValueError, match="chunk_overlap"):
+            build_configs_from_spec(spec)
+
+    @patch.dict(os.environ, {
         "LLM_MODELS": "gemma3:4b",
         "EMBEDDING_MODELS": "nomic-embed-text:latest",
         "CHUNK_SIZES": "1000",
