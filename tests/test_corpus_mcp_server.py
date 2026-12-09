@@ -71,3 +71,28 @@ def test_search_returns_chunks_matching_the_internal_chunk_budget(corpus):
     assert best["source"] == "alpha.md"
     assert "hydrogen fuel cell" in best["text"]
     assert best["text"] != LONG_DOC
+
+
+def test_normalize_scores_keeps_short_relevant_docs_competitive(corpus):
+    # Without normalization the long doc accumulates more term hits and wins
+    # every rank, so top_k fills with oversized documents that overflow the
+    # generation context (MultiHop block e run 2 postmortem: 503k chars for
+    # 10 whole docs). With --normalize-scores the query-term density decides:
+    # the short doc mentioning every query term outranks the long doc that
+    # mentions them once inside filler.
+    contexts = _search(
+        corpus,
+        "--normalize-scores",
+        query="station beta backup generator",
+        top_k=2,
+    )
+
+    assert [item["source"] for item in contexts][0] == "beta.md"
+
+
+def test_normalize_scores_off_by_default_prefers_long_docs(corpus):
+    # Default behavior is unchanged: raw TF-IDF term-count scoring keeps
+    # block-b-style runs reproducible.
+    contexts = _search(corpus, query="hydrogen fuel cell generator", top_k=2)
+
+    assert contexts[0]["source"] == "alpha.md"

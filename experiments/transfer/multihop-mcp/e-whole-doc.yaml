@@ -55,9 +55,14 @@ settings:
     - --corpus
     - datasets/multihop_rag/corpus
     # Whole-document retrieval unit: 0 disables chunking server-side.
+    # --normalize-scores: raw TF-IDF term-count scoring lets long documents
+    # dominate every rank (20-70k chars each -> 503k chars for top 10,
+    # context overflow). Length-damped scoring keeps the top-k near the
+    # ~10k-char corpus average (~85k chars / ~21k tokens for top 10).
     # Keep in sync with chunk_sizes/chunk_overlaps below.
     - --chunk-size
     - "0"
+    - --normalize-scores
   mcp_allowed_tools_json: [search, lookup]
   mcp_tool_name: search
   mcp_question_argument: query

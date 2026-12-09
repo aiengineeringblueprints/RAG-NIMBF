@@ -62,7 +62,10 @@ def _chunk_documents(
 
 
 def _search(
-    documents: list[dict[str, object]], query: str, top_k: int
+    documents: list[dict[str, object]],
+    query: str,
+    top_k: int,
+    normalize: bool = False,
 ) -> list[dict[str, object]]:
     query_terms = Counter(_tokens(query))
     if not query_terms:
@@ -87,6 +90,12 @@ def _search(
                     * inverse_document_frequency
                 )
         if score > 0:
+            if normalize:
+                # Length damping: without it, long documents accumulate more
+                # raw term hits and dominate every rank, so top_k fills with
+                # oversized retrieval units that overflow the generation
+                # context when chunking is disabled (whole-document mode).
+                score /= math.sqrt(max(1, len(terms)))
             scored.append((score, document))
 
     scored.sort(
@@ -123,6 +132,15 @@ def main() -> None:
         help="Search chunks of this many characters; 0 searches whole documents.",
     )
     parser.add_argument("--chunk-overlap", type=int, default=0)
+    parser.add_argument(
+        "--normalize-scores",
+        action="store_true",
+        help=(
+            "Damp search scores by document length (score / sqrt(doc tokens)) "
+            "so long documents do not dominate every rank; recommended with "
+            "--chunk-size 0 whole-document retrieval."
+        ),
+    )
     args = parser.parse_args()
     if args.chunk_size > 0 and not 0 <= args.chunk_overlap < args.chunk_size:
         parser.error("--chunk-overlap must be >= 0 and smaller than --chunk-size")
@@ -134,7 +152,9 @@ def main() -> None:
     @server.tool()
     def search(query: str, top_k: int = 5) -> dict[str, object]:
         """Return the most relevant corpus passages for a question."""
-        return {"contexts": _search(search_units, query, top_k)}
+        return {
+            "contexts": _search(search_units, query, top_k, args.normalize_scores)
+        }
 
     @server.tool()
     def lookup(source_id: str) -> dict[str, object]:
