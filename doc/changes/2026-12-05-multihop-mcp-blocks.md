@@ -80,3 +80,50 @@ hit@1 0.674, hit@3 0.856, hit@10 0.982, recall@10 0.751, ndcg@10 0.655, BERT 0.7
   `~/.config/blueprint-bench/mcp_multihop_servers.json` on the runner host.
   sample_size 500 (4-5 Blueprint LLM calls per MCP-on question); compare
   against the first 500 of block a.
+
+## Wave-2 results (Spark, 2026-12-06/08): blocks a2 + d
+
+| Block | Cell | hit@1 | hit@3 | hit@10 | recall@10 | ndcg@10 | BERT | ctx/q |
+|---|---|---|---|---|---|---|---|---|
+| a2 | internal multihop rounds=2 | 0.674 | 0.856 | 0.983 | 0.752 | 0.655 | 0.764 | ~60 |
+| a2 | internal multihop rounds=3 | 0.675 | 0.856 | 0.983 | 0.751 | 0.655 | 0.765 | ~60 |
+| d | Blueprint RAG-only (500 q) | 0.668 | 0.876 | 0.982 | 0.751 | 0.659 | 0.739 | 30.0 |
+| d | Blueprint + MCP retrieval-as-tool | 0.618 | 0.804 | 0.931 | — | 0.531 | 0.891 | 55.8 |
+
+- **a2 (run dir `transfer-multihop-mcp-a2-rounds`, 3h05m):** rounds 2 and 3
+  are identical to the single-round baseline within noise. `hit@10` is already
+  0.982 — the gold articles are in the top-30 context window after the first
+  hybrid round, so iterative internal retrieval has nothing left to gain on
+  this corpus. The internal pipeline is saturated on MultiHop; sweep closed.
+- **d (run dir `transfer-multihop-mcp-d-host2`):** the Blueprint acting as MCP
+  host beats every standalone-MCP variant (fixed 0.590 / agentic 0.581 hit@1
+  in block b) and posts the best BERT of the whole series (0.891 vs. 0.762
+  internal) — its agent uses the tools more deliberately than the standalone
+  agentic loop. The cost is retrieval: hit@10 drops to 0.931 and ndcg@10 to
+  0.531 because the agent does not always fetch every gold article. Classic
+  agentic tradeoff — sharper answers over thinner retrieval. Internal RAG-only
+  still wins on retrieval metrics (hit@1 0.674).
+- Overall ranking on hit@1: internal ≈ Blueprint-RAG-only > Blueprint-tool >
+  fixed-MCP > agentic-MCP. On BERT the order flips (Blueprint-tool first).
+
+## Lessons learned running blocks a2/d on the Spark
+
+1. **Env exports beat `.env`.** `scripts/run_blueprint_rag.sh` exports
+   `MCP_ENABLED=${MCP_ENABLED:-false}`; a `MCP_ENABLED=true` only in the
+   framework `.env` never reaches the Blueprint (the in-process transport
+   reads `os.getenv("MCP_ENABLED")` per request). Launch with
+   `env MCP_ENABLED=true scripts/run_blueprint_rag.sh ...` and verify the
+   worker's environment directly (`tr '\0' '\n' < /proc/<pid>/environ`).
+2. **The worker checkpoint cache does not validate result quality.** A cell
+   that "completes" with every answer a 503 empty is recorded as completed in
+   `progress.json` *and* its per-sample results are cached in the run dir;
+   later reruns replay the poisoned entries regardless of fixed config
+   (`benchmark/orchestration/runner.py` checkpoint store). After any
+   infrastructure fix, use a **fresh run dir** instead of resetting
+   `progress.json`.
+3. **`MCP_IDENTITY_SECRET` must be in the framework `.env`** (≥ 32 chars,
+   `openssl rand -hex 24`); the adapter refuses to run block-d cells without
+   it, and the Blueprint verifies the Bearer assertion against the same
+   secret.
+4. `pkill -f benchmark.worker` from a remote one-liner kills the calling
+   session itself (the pattern matches the ssh bash); kill by PID instead.
