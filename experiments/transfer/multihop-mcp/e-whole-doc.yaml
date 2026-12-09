@@ -10,6 +10,12 @@
 # Cells mirror block b: mcp fixed single search call vs agentic up to 4
 # rounds, top_k 30 passed through, same 1000 questions, RAGAS off (rescore
 # later if needed).
+# NOTE (run 1 postmortem): with whole documents the retrieval unit is ~3.2k
+# tokens, so top_k 30 overflowed the 98k context (97.8k input tokens, 400
+# BadRequestError). top_k is therefore 10 (fixed: 10 docs ~= 32k tokens) and
+# agentic rounds are capped at 2 (2 x 10 ~= 64k). The top_k change breaks
+# strict comparability with block b (top_k 30 chunks) — the comparison target
+# is the retrieval UNIT, not the budget; note this in the results doc.
 # chunk_size 0 is the whole-document sentinel (config validation allows it
 # only with chunk_overlap 0); the matrix value must stay in sync with the
 # server args below.
@@ -68,11 +74,11 @@ matrix:
   llm_models: [openai:qwen3.8-27b]
   embedding_models: [nomic-embed-text:latest]
   retrieval_hybrid_alpha: [0.5]
-  retrieval_top_k: [30]
+  retrieval_top_k: [10]
   chunking_strategies: [recursive]
   chunk_sizes: [0]          # whole-document sentinel (varied axis vs block b)
   chunk_overlaps: [0]
   prompt_templates: [concise]
   reranker_models: [null]
   mcp_execution_mode: [fixed, agentic]
-  mcp_max_agent_rounds: [4]
+  mcp_max_agent_rounds: [2]
