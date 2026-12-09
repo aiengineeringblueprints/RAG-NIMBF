@@ -232,6 +232,12 @@ class _TokenCountingChatModel(BaseChatModel):
     def _llm_type(self) -> str:
         return getattr(self._wrapped, "_llm_type", "token-counting-wrapper")
 
+    def reset(self) -> None:
+        """Zero the accumulated counters (start a new measurement window)."""
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.total_tokens = 0
+
     def _generate(
         self,
         messages: list[BaseMessage],
@@ -263,6 +269,11 @@ class _TokenCountingChatModel(BaseChatModel):
         self.input_tokens += _usage_key(usage, "input_tokens", "prompt_tokens")
         self.output_tokens += _usage_key(usage, "output_tokens", "completion_tokens")
         self.total_tokens += _usage_key(usage, "total_tokens")
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "_TokenCountingChatModel":
+        """Delegate tool binding so MCP tool calling keeps working through
+        the wrapper; the bound model is wrapped again, so it keeps counting."""
+        return _TokenCountingChatModel(self._wrapped.bind_tools(tools, **kwargs))
 
 
 def _usage_key(usage: dict, *keys: str) -> int:

@@ -46,6 +46,7 @@ from benchmark.adapters import register_rag_adapter
 from benchmark.adapters.base import RagSystemOutput
 from benchmark.adapters.components import ComponentBundle
 from benchmark.answer_match import make_decline_judge, score_answer
+from benchmark.costing import estimate_cost_usd
 from benchmark.providers import parse_model_id
 from benchmark.mcp_host import (
     McpHostEvent,
@@ -91,6 +92,72 @@ _FAILURE_KINDS = {
 class TransportResponse:
     status: int
     body: dict[str, Any]
+
+
+class _LegacyUsageWindow:
+    """Token usage accumulated across the LLM calls of one legacy request.
+
+    The Blueprint makes its own model calls (answer chain, query refinement,
+    guardrails). On the in-process legacy path this window collects them by
+    wrapping every model the Blueprint loads, so the regression cost
+    dimension is measurable even without the MCP trace (#71).
+    """
+
+    def __init__(self) -> None:
+        self._wrappers: list[Any] = []
+
+    def reset(self) -> None:
+        self._wrappers = []
+
+    def wrap(self, model: Any) -> Any:
+        from benchmark.providers import _TokenCountingChatModel
+        from langchain_core.language_models.chat_models import BaseChatModel
+
+        if not isinstance(model, BaseChatModel):
+            return model
+        wrapper = _TokenCountingChatModel(model)
+        self._wrappers.append(wrapper)
+        return wrapper
+
+    def usage(self) -> tuple[int, int, int]:
+        return (
+            sum(w.input_tokens for w in self._wrappers),
+            sum(w.output_tokens for w in self._wrappers),
+            sum(w.total_tokens for w in self._wrappers),
+        )
+
+
+# Blueprint module holding load_llm_model (constant only for testability).
+_HANDLE_LLM_MODULE = "handle_llms"
+
+
+def install_legacy_usage_patch() -> _LegacyUsageWindow | None:
+    """Make the Blueprint count every legacy-path LLM call it makes.
+
+    Monkeypatches the Blueprint's ``load_llm_model`` (the single chokepoint
+    used by the answer chain, query refinement and guardrails) to return
+    token-counting wrappers. In-process only; requires this Blueprint
+    version's ``handle_llms`` module. Idempotent: a second transport reuses
+    the already-installed window. Returns None outside in-process use.
+    """
+    import importlib
+
+    try:
+        handle_llms = importlib.import_module(_HANDLE_LLM_MODULE)
+    except ImportError:
+        return None
+    existing = getattr(handle_llms, "_rag_benchmark_usage_window", None)
+    if existing is not None:
+        return existing
+    window = _LegacyUsageWindow()
+    original = handle_llms.load_llm_model
+
+    def _counting_load_llm_model(*args: Any, **kwargs: Any) -> Any:
+        return window.wrap(original(*args, **kwargs))
+
+    handle_llms.load_llm_model = _counting_load_llm_model
+    handle_llms._rag_benchmark_usage_window = window
+    return window
 
 
 def sign_identity(
@@ -271,6 +338,14 @@ class InProcessTransport:
 
         self._client = TestClient(app, raise_server_exceptions=False)
         self._client.timeout = timeout_seconds
+        # Counts the Blueprint's own LLM calls on the legacy path (#71).
+        # Never patch when MCP is enabled: MCP tool calling needs the model's
+        # bind_tools flow untouched (usage comes from the MCP trace there).
+        self.usage_window = (
+            None
+            if bool(getattr(config, "enterprise_rag_mcp_enabled", False))
+            else install_legacy_usage_patch()
+        )
 
     def post(self, payload: dict[str, Any], headers: dict[str, str]) -> TransportResponse:
         response = self._client.post("/call_llm", json=payload, headers=headers)
@@ -529,6 +604,12 @@ class EnterpriseRagMcpAdapter:
             )
         expected = _expected_tools(sample.get("metadata") or {})
 
+        legacy_window = (
+            None if use_mcp else getattr(self._transport, "usage_window", None)
+        )
+        if legacy_window is not None:
+            legacy_window.reset()
+
         started = time.perf_counter()
         try:
             with _scoped_env(settings):
@@ -561,8 +642,9 @@ class EnterpriseRagMcpAdapter:
         contexts, metadata = _evidence(list(body.get("relevant_documents") or []), sources)
         answer = str(body.get("result") or "")
         diagnostics: dict[str, Any] = {"use_mcp": use_mcp, **_answer_labels(sample, answer, self._judge)}
-        # The Blueprint reports model token usage only on the MCP trace; the
-        # legacy (context, non-MCP) path has no usage — tokens stay 0 (#48).
+        # MCP path: the Blueprint reports usage on its trace. Legacy path:
+        # usage counted at the load_llm_model chokepoint in-process (#71);
+        # on HTTP transports it stays 0 (comment cites #48).
         token_input = token_output = token_total = 0
         if use_mcp:
             events, skipped = translate_events(list((trace or {}).get("events") or []), sources)
@@ -583,6 +665,17 @@ class EnterpriseRagMcpAdapter:
             if trace is None:
                 diagnostics["failure_kind"] = "missing_mcp_trace"
                 diagnostics["error"] = "Blueprint response has no mcp trace"
+        elif legacy_window is not None:
+            token_input, token_output, token_total = legacy_window.usage()
+        estimated_cost = (
+            estimate_cost_usd(
+                model_name=config.llm_model,
+                input_tokens=token_input,
+                output_tokens=token_output,
+            )
+            if token_total
+            else None
+        )
         return RagSystemOutput(
             answer=answer,
             contexts=contexts,
@@ -595,6 +688,7 @@ class EnterpriseRagMcpAdapter:
             input_tokens=token_input,
             output_tokens=token_output,
             total_tokens=token_total,
+            estimated_cost_usd=estimated_cost,
             diagnostics=diagnostics,
         )
 

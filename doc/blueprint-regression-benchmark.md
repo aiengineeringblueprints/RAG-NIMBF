@@ -175,9 +175,19 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
   only; a dimension without data is reported as **unavailable** with the
   reason (e.g. RAGAS off, no unanswerable questions, adapter reports no
   tokens), never as 0.
-- The Blueprint adapter reports neither tokens nor cost, so the cost
-  dimension is currently unavailable; latency is the operational trade-off
-  that is measured. `ttft_seconds` equals `total_seconds` (no streaming).
+- The Blueprint adapters report token usage (issue #71): the `enterprise_rag`
+  adapter counts calls on the injected LLM (`_TokenCountingChatModel`
+  wrapper); the `enterprise_rag_mcp` adapter reads usage from the Blueprint
+  MCP trace when MCP is on and, on the in-process legacy path
+  (`enterprise_rag_mcp_enabled: false`), counts every Blueprint LLM call at
+  the `handle_llms.load_llm_model` chokepoint (answer chain, query
+  refinement, guardrails). The cost
+  dimension is measurable when pricing is configured
+  (`LLM_INPUT_COST_PER_1M_USD` / `LLM_OUTPUT_COST_PER_1M_USD` or per-model
+  pricing); without pricing, `estimated_cost_usd` is `None` and the
+  dimension stays `total_tokens`-based. Real TTFT is still not reported:
+  `rag_chain` is non-streaming (`ttft_seconds` stays 0; the MCP-host path
+  reports `ttft_seconds == total_seconds`).
 - `hit@k`, `recall@k` and `supporting_fact_coverage@k` coincide on TechQA
   (one gold document per question); they are kept because other datasets
   differentiate them.

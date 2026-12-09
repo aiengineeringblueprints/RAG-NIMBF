@@ -114,11 +114,14 @@ def build_configs_from_spec(
                 "Non-semantic chunking requires chunk_size and chunk_overlap"
             )
         if cfg.chunk_overlap is not None and cfg.chunk_size is not None:
-            if cfg.chunk_overlap >= cfg.chunk_size:
-                raise ValueError(
-                    f"chunk_overlap ({cfg.chunk_overlap}) must be less than "
-                    f"chunk_size ({cfg.chunk_size})"
-                )
+            # chunk_size 0 is the whole-document sentinel (corpus_mcp_server
+            # --chunk-size 0) and only valid with overlap 0.
+            if not (cfg.chunk_size == 0 and cfg.chunk_overlap == 0):
+                if cfg.chunk_overlap >= cfg.chunk_size:
+                    raise ValueError(
+                        f"chunk_overlap ({cfg.chunk_overlap}) must be less than "
+                        f"chunk_size ({cfg.chunk_size})"
+                    )
         if not cfg.enterprise_rag_mcp_enabled and cfg.enterprise_rag_mcp_retrieval != "context":
             # Without MCP the Blueprint always preloads documents; collapse to RAG only.
             cfg = replace(cfg, enterprise_rag_mcp_retrieval="context")

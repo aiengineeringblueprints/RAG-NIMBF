@@ -29,6 +29,7 @@ import logging
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ from benchmark.doc_ids import (
     resolve_dataset_doc_id,
     resolve_raw_doc_id,
 )
+from benchmark.costing import estimate_cost_usd
 
 log = logging.getLogger(__name__)
 
@@ -156,10 +158,12 @@ class EnterpriseRagAdapter:
         )
 
         self.prompt_key = PromptKey.SOURCE
+        model = _wrap_llm_token_counter(self.bundle.llm)
+        self._token_counter = model if model is not self.bundle.llm else None
         self.chain = load_chain(
             context=self.retriever,
             prompt_key=self.prompt_key,
-            model=self.bundle.llm,
+            model=model,
             include_doc_names=True,
         )
 
@@ -232,6 +236,10 @@ class EnterpriseRagAdapter:
             raise RuntimeError("EnterpriseRagAdapter.prepare() was not called")
 
         question = sample.get("question") or sample.get("query") or ""
+        if self._token_counter is not None:
+            # Per-sample usage: reset so query refinement calls of earlier
+            # samples cannot leak into this one (issue #71).
+            self._token_counter.reset()
         t0 = time.perf_counter()
         try:
             answer_str, sources = rag_chain(
@@ -243,11 +251,17 @@ class EnterpriseRagAdapter:
         except Exception as exc:
             elapsed = time.perf_counter() - t0
             log.warning("Enterprise RAG answer failed: %s", exc)
-            return RagSystemOutput(
-                answer="",
-                contexts=[],
-                metadata=[{"error": str(exc), "error_type": type(exc).__name__}],
-                total_seconds=elapsed,
+            # Keep the usage already accrued (e.g. query refinement) so a
+            # failed sample still shows what it cost (issue #71).
+            return replace(
+                _output_with_token_usage(
+                    self,
+                    answer="",
+                    contexts=[],
+                    metadata=[{"error": str(exc), "error_type": type(exc).__name__}],
+                    total_seconds=elapsed,
+                    config=config,
+                ),
                 answer_valid=False,
             )
         elapsed = time.perf_counter() - t0
@@ -271,12 +285,71 @@ class EnterpriseRagAdapter:
                         _retrieved_metadata(getattr(doc, "metadata", {}) or {})
                     )
 
-        return RagSystemOutput(
+        return _output_with_token_usage(
+            self,
             answer=str(answer_str or ""),
             contexts=contexts,
             metadata=metadata,
             total_seconds=elapsed,
+            config=config,
         )
+
+
+def _wrap_llm_token_counter(llm: Any) -> Any:
+    """Wrap a chat LLM in a transparent token counter (issue #71).
+
+    The Blueprint reports usage neither on its return value nor on any
+    trace on this (non-MCP) path; wrapping the model object counts every
+    call the chain makes, including query refinement. Non-chat LLMs
+    (test placeholders, embeddings-style objects) pass through unchanged.
+    """
+    if llm is None:
+        return None
+    try:
+        from benchmark.providers import _TokenCountingChatModel
+        from langchain_core.language_models.chat_models import BaseChatModel
+    except ImportError:
+        return llm
+    if isinstance(llm, BaseChatModel):
+        return _TokenCountingChatModel(llm)
+    return llm
+
+
+def _output_with_token_usage(
+    adapter: "EnterpriseRagAdapter",
+    *,
+    answer: str,
+    contexts: list[str],
+    metadata: list[dict],
+    total_seconds: float,
+    config: Any,
+) -> RagSystemOutput:
+    """Build the RagSystemOutput, attaching token usage if available."""
+    counter = getattr(adapter, "_token_counter", None)
+    input_tokens = output_tokens = total_tokens = 0
+    if counter is not None:
+        input_tokens = int(counter.input_tokens)
+        output_tokens = int(counter.output_tokens)
+        total_tokens = int(counter.total_tokens)
+    estimated_cost_usd = estimate_cost_usd(
+        model_name=getattr(config, "llm_model", None),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
+    return RagSystemOutput(
+        answer=answer,
+        contexts=contexts,
+        metadata=metadata,
+        total_seconds=total_seconds,
+        token_count=output_tokens,
+        tokens_per_second=(
+            output_tokens / total_seconds if output_tokens and total_seconds > 0 else 0.0
+        ),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        estimated_cost_usd=estimated_cost_usd if total_tokens else None,
+    )
 
 
 def replace_blueprint_index(

@@ -613,7 +613,10 @@ def validate_benchmark_config(config: BenchmarkConfig) -> BenchmarkConfig:
         if config.chunk_size is None or config.chunk_overlap is None:
             raise ValueError("Non-semantic chunking requires size and overlap")
         if config.chunk_overlap >= config.chunk_size:
-            raise ValueError("chunk_overlap must be less than chunk_size")
+            # chunk_size 0 is the whole-document sentinel and only valid
+            # with overlap 0 (mirrors corpus_mcp_server --chunk-size 0).
+            if not (config.chunk_size == 0 and config.chunk_overlap == 0):
+                raise ValueError("chunk_overlap must be less than chunk_size")
     if config.corpus_parser:
         if config.dataset_name != "jsonl-shared":
             raise ValueError(
@@ -1301,9 +1304,14 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
 
     # Validate integer values
     for cs in chunk_sizes:
-        _validate_positive_int(cs, "CHUNK_SIZES value")
+        # 0 is the whole-document sentinel (mirrors corpus_mcp_server
+        # --chunk-size 0): valid, but only ever with overlap 0.
+        if cs != 0:
+            _validate_positive_int(cs, "CHUNK_SIZES value")
     for co in chunk_overlaps:
-        _validate_positive_int(co, "CHUNK_OVERLAPS value")
+        # 0 is valid in whole-document mode (chunk_size 0 sentinel).
+        if co != 0:
+            _validate_positive_int(co, "CHUNK_OVERLAPS value")
     _validate_positive_int(retrieval_top_k, "RETRIEVAL_TOP_K")
     _validate_positive_int(max_new_tokens, "MAX_NEW_TOKENS")
     _validate_positive_int(dataset_sample_size, "DATASET_SAMPLE_SIZE")
@@ -1316,7 +1324,14 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
         # values. Semantic chunking ignores both fields.
         for cs in chunk_sizes:
             for co in chunk_overlaps:
-                if co >= cs:
+                if cs == 0:
+                    # Whole-document mode: no overlap possible.
+                    if co != 0:
+                        raise ValueError(
+                            f"chunk_overlap ({co}) must be 0 when chunk_size "
+                            "is 0 (whole-document mode)"
+                        )
+                elif co >= cs:
                     raise ValueError(
                         f"chunk_overlap ({co}) must be less than chunk_size ({cs})"
                     )
