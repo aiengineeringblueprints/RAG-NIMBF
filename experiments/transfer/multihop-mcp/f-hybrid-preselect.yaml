@@ -1,0 +1,82 @@
+# MultiHop-RAG block f: hybrid preselect retrieval. Block e showed whole
+# documents fix the fixed mode (hit@1 0.669, title available) but collapse
+# agentic mode (0.343: 2-3k-token tool results crowd out the agent context).
+# This block tests the hybrid documented as the wave-3 follow-up: the server
+# scores whole documents, then returns the best 512-char chunks of only the
+# top-5 preselected articles, each chunk tagged with the article title
+# (--preselect-docs 5). Titles survive chunking (block b's failure), and the
+# retrieval units stay small enough for the agent (block e's failure).
+# Cells: agentic (primary hypothesis: restore block-b agentic retrieval on a
+# title-preserving unit) and fixed (does the hybrid also hold ground against
+# block e's whole-doc fixed best?). Reference points: b fixed 0.590 /
+# b agentic 0.581, e fixed 0.669 / e agentic 0.343.
+# RAGAS off (rescored separately over all cells).
+experiment_name: blueprint-multihop-mcp-f-hybrid-preselect
+
+dataset:
+  name: jsonl-shared
+  path: datasets/multihop_rag/questions.jsonl
+  corpus_path: datasets/multihop_rag/corpus
+  sample_size: 1000
+
+settings:
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  dataset_question_field: question
+  dataset_ground_truth_field: ground_truth
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness, context_recall]
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+  # MCP server: local stdio process over the MultiHop-RAG corpus, hybrid
+  # preselect mode. Pinned to the venv interpreter: the runner may run
+  # without an activated venv, and there is no system `python` binary.
+  mcp_transport: stdio
+  mcp_command: .venv/bin/python
+  mcp_args_json:
+    - examples/corpus_mcp_server.py
+    - --corpus
+    - datasets/multihop_rag/corpus
+    # Chunk geometry mirrors the internal pipeline (cs512/co64); with
+    # --preselect-docs these args define the sub-chunking of the top-5
+    # whole-document preselects, each chunk tagged "[Title] ...".
+    - --chunk-size
+    - "512"
+    - --chunk-overlap
+    - "64"
+    - --normalize-scores
+    - --preselect-docs
+    - "5"
+  mcp_allowed_tools_json: [search, lookup]
+  mcp_tool_name: search
+  mcp_question_argument: query
+  mcp_top_k_argument: top_k
+  mcp_result_mode: context
+  mcp_result_field: contexts
+  mcp_corpus_path: datasets/multihop_rag/corpus
+  mcp_max_retries: 1
+  mcp_continue_on_error: true
+  mcp_enforce_fairness: true
+
+matrix:
+  rag_system_adapter: [mcp]
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [10]
+  chunking_strategies: [recursive]
+  chunk_sizes: [512]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]
+  reranker_models: [null]
+  mcp_execution_mode: [fixed, agentic]
+  mcp_max_agent_rounds: [4]
