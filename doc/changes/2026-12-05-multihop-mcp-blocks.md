@@ -177,3 +177,46 @@ zero overflow errors.
 agent context window: does a per-call result truncation or a
 "top-k chunks after whole-doc preselect" hybrid restore agentic retrieval
 without losing the title fix?).
+
+## Wave 4 — block f: hybrid preselect retrieval (2026-12-10)
+
+Manifest `experiments/transfer/multihop-mcp/f-hybrid-preselect.yaml`
+(PR #107): the corpus server scores whole documents, then returns the best
+512/64-chunks of only the top-5 preselected articles, each chunk tagged with
+the article title (`--normalize-scores --preselect-docs 5`, top_k 10). This
+is the hybrid the wave-3 follow-up asked for: titles survive chunking
+(block b's failure) while retrieval units stay small (block e's agentic
+failure). Run: `results/Enterprise-RAG/transfer-multihop-mcp-f-hybrid-
+preselect-r1`, 2 × 1000 samples, zero transport failures.
+
+| Cell | hit@1 | hit@3 | hit@5 | hit@10 | nDCG@10 | recall@10 | answer_valid | Ø input tok |
+|---|---|---|---|---|---|---|---|---|
+| fixed | 0.652 | 0.848 | 0.907 | 0.950 | 0.579 | 0.625 | 33.9 % | ~1.4k |
+| agentic | **0.584** | **0.723** | **0.760** | **0.775** | **0.462** | 0.471 | **73.5 %** | ~14.7k |
+
+New metric `answer_in_context` (also PR #107): fraction of answer tokens
+supported verbatim by the context — 0.952 (fixed, n=340 non-refusals) vs
+0.518 (agentic, n=999). The fixed cell's low coverage (660 refusals,
+answer_valid 33.9 %) shows the agent-mode advantage is partly a *refusal
+rate* effect: with 512-char chunks the fixed pipeline refuses far more, the
+agent (with `lookup` + multiple rounds) commits to answers much more often.
+
+**Findings:**
+
+1. **The hybrid restores agentic retrieval**: hit@1 0.584 vs 0.343 in block
+   e agentic (+0.241), matching block b agentic (0.581) while keeping the
+   title visible (answer_valid 73.5 % — a series best; b was 32 %, e 47 %).
+2. **Fixed mode pays a price for the small unit**: hit@1 0.652 vs 0.669
+   whole-doc (block e) — slightly below, but still clearly above chunked
+   block b (0.590). The title tag alone closes most of the chunked-vs-
+   whole-doc gap.
+3. Agentic Ø input tokens dropped from ~31k (block e) to ~14.7k; 265/1000
+   agent failures are partial completions (round budget 4 exhausted), mean
+   2.87 rounds per question.
+
+**Wave-4 conclusion:** unit choice is a fixed-vs-agentic trade-off, and the
+hybrid is the best single compromise: fixed mode should still use whole
+documents (`--chunk-size 0 --normalize-scores`), agentic mode should use
+the hybrid (`--preselect-docs 5 --normalize-scores`). Both beats and the
+RAGAS rescore (faithfulness + answer_correctness over all cells) are the
+remaining work for the series write-up.
