@@ -34,6 +34,15 @@ def _load_corpus(root: Path) -> list[dict[str, str]]:
     return documents
 
 
+def _doc_title(text: str) -> str:
+    """Return the first markdown heading's text, or '' when untitled."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            return stripped.lstrip("#").strip()
+    return ""
+
+
 def _chunk_documents(
     documents: list[dict[str, str]], chunk_size: int, chunk_overlap: int
 ) -> list[dict[str, object]]:
@@ -141,17 +150,57 @@ def main() -> None:
             "--chunk-size 0 whole-document retrieval."
         ),
     )
+    parser.add_argument(
+        "--preselect-docs",
+        type=int,
+        default=0,
+        help=(
+            "Hybrid retrieval: score whole documents, then return the best "
+            "--chunk-size chunks of only the top-N documents, each chunk "
+            "tagged with its article title. Keeps titles (block b's chunk "
+            "title-loss) while keeping retrieval units small (block e's "
+            "whole-document agentic collapse). 0 disables the hybrid."
+        ),
+    )
     args = parser.parse_args()
     if args.chunk_size > 0 and not 0 <= args.chunk_overlap < args.chunk_size:
         parser.error("--chunk-overlap must be >= 0 and smaller than --chunk-size")
     documents = _load_corpus(args.corpus)
     documents_by_source = {item["source"]: item for item in documents}
     search_units = _chunk_documents(documents, args.chunk_size, args.chunk_overlap)
+
+    # Hybrid mode (--preselect-docs N): score whole documents per query, then
+    # return the best title-tagged chunks of only the top-N documents. Chunks
+    # of the selected documents are cached per source.
+    preselect_units_cache: dict[str, list[dict[str, object]]] = {}
+
+    def _preselect_search(query: str, top_k: int) -> list[dict[str, object]]:
+        doc_hits = _search(documents, query, args.preselect_docs, normalize=True)
+        units: list[dict[str, object]] = []
+        for hit in doc_hits:
+            source = str(hit["source"])
+            if source not in preselect_units_cache:
+                document = documents_by_source[source]
+                title = _doc_title(str(document["text"]))
+                preselect_units_cache[source] = [
+                    {
+                        **chunk,
+                        "text": (f"[{title}] {chunk['text']}" if title else chunk["text"]),
+                    }
+                    for chunk in _chunk_documents(
+                        [document], args.chunk_size, args.chunk_overlap
+                    )
+                ]
+            units.extend(preselect_units_cache[source])
+        return _search(units, query, top_k, normalize=True)
+
     server = FastMCP("benchmark-corpus-search")
 
     @server.tool()
     def search(query: str, top_k: int = 5) -> dict[str, object]:
         """Return the most relevant corpus passages for a question."""
+        if args.preselect_docs > 0:
+            return {"contexts": _preselect_search(query, top_k)}
         return {
             "contexts": _search(search_units, query, top_k, args.normalize_scores)
         }

@@ -161,7 +161,13 @@ Concrete adapters:
   question, duplicate and schema-invalid calls, tool-schema overhead). Full metric
   reference and configuration: `doc/mcp-benchmarking.md`. The example server
   `examples/corpus_mcp_server.py` can chunk its corpus (`--chunk-size`,
-  `--chunk-overlap`) to match the internal pipeline.
+  `--chunk-overlap`) to match the internal pipeline; `--normalize-scores`
+  damps scores by document length (needed for whole-document retrieval), and
+  `--preselect-docs N` runs hybrid retrieval: score whole documents, then
+  return the best title-tagged chunks (`"[Title] ..."` prefixes) of only the
+  top-N documents. Custom metrics add the deterministic hallucination signal
+  `answer_in_context` (fraction of answer tokens found verbatim in context;
+  0.0 for empty answers, None for refusals).
 - **ragflow** (`ragflow.py`) — managed RAGFlow integration: `RagflowClient`
   (ragflow.py:283) handles dataset/document upload, parsing, polling, retrieval, chat
   management; deterministic resource naming + corpus digest for reuse; full

@@ -480,6 +480,23 @@ def compute_custom_metrics(
             scores["vec_dist_q_gt"] = None
             scores["vec_dist_q_answer"] = None
 
+        # ── Answer-in-context support (deterministic hallucination signal) ──
+        # Empty answers carry no tokens to support: 0.0. Refusals make no
+        # claim: metric is unavailable rather than failing. Matching is
+        # case- and punctuation-insensitive via word-boundary tokenisation.
+        if not ans.strip():
+            scores["answer_in_context"] = 0.0
+        elif is_refusal_answer(ans):
+            scores["answer_in_context"] = None
+        else:
+            ans_tokens = re.findall(r"[^\W_]+", ans.lower(), re.UNICODE)
+            ctx_tokens = set(
+                re.findall(r"[^\W_]+", " ".join(ctx).lower(), re.UNICODE)
+            )
+            support = sum(1 for t in ans_tokens if t in ctx_tokens) / len(ans_tokens)
+            scores["answer_in_context"] = support
+            accum.setdefault("answer_in_context", []).append(support)
+
         # ── NLG metrics (skip for refusal answers) ──────────────
         if is_refusal_answer(ans):
             for name in ("rouge_l", "bleu", "meteor",

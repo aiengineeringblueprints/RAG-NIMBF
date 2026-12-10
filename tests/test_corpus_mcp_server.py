@@ -96,3 +96,43 @@ def test_normalize_scores_off_by_default_prefers_long_docs(corpus):
     contexts = _search(corpus, query="hydrogen fuel cell generator", top_k=2)
 
     assert contexts[0]["source"] == "alpha.md"
+
+
+def test_preselect_docs_returns_title_tagged_chunks(corpus):
+    # Hybrid retrieval: score whole documents, then return the best chunks of
+    # only the top-N documents, each chunk tagged with the article title so
+    # the title survives chunking (block b's title-loss failure) while the
+    # retrieval unit stays small enough for the agentic context window
+    # (block e's whole-document collapse).
+    contexts = _search(
+        corpus,
+        "--chunk-size",
+        "300",
+        "--preselect-docs",
+        "1",
+        query="hydrogen fuel cell generator",
+        top_k=3,
+    )
+
+    assert contexts, "preselect mode must still return results"
+    assert {item["source"] for item in contexts} == {"alpha.md"}
+    for item in contexts:
+        assert len(item["text"]) <= 400  # chunk 300 + title tag headroom
+        assert "Station Alpha" in item["text"]
+    assert "hydrogen fuel cell" in contexts[0]["text"]
+
+
+def test_preselect_docs_zero_disables_hybrid(corpus):
+    # 0 (or omitted) keeps the plain chunked/whole-doc behavior.
+    contexts = _search(
+        corpus,
+        "--chunk-size",
+        "0",
+        "--preselect-docs",
+        "0",
+        query="hydrogen fuel cell generator",
+        top_k=1,
+    )
+
+    assert contexts[0]["source"] == "alpha.md"
+    assert contexts[0]["text"] == LONG_DOC
