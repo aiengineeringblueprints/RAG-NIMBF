@@ -167,10 +167,23 @@ server over a folder of `.md`/`.txt` files. Tools:
 - `lookup(source_id)` returns one whole document by file name or stem.
 - `answer(query)` returns the best-matching sentence (used by answer mode).
 
-Options: `--corpus DIR` (required), `--chunk-size N` and `--chunk-overlap M`.
-With `--chunk-size 0` (default) `search` returns whole documents. With a chunk
-size it splits documents exactly like the internal `recursive` strategy
+Options: `--corpus DIR` (required), `--chunk-size N` and `--chunk-overlap M`,
+`--normalize-scores`, `--preselect-docs N`. With `--chunk-size 0` (default)
+`search` returns whole documents. With a chunk size it splits documents
+exactly like the internal `recursive` strategy
 (`RecursiveCharacterTextSplitter`, fragments under 50 characters dropped).
+
+`--normalize-scores` damps scores by document length
+(`score / sqrt(doc tokens)`); without it the longest documents dominate
+every rank — required for whole-document retrieval (`--chunk-size 0`).
+
+`--preselect-docs N` (hybrid retrieval) scores whole documents first, then
+returns the best chunks of only the top-N preselected documents, each chunk
+tagged with the article title (`"[Title] ..."` prefix). This keeps titles
+visible despite chunking while keeping retrieval units small enough for
+agentic tool loops. `0` (default) disables the hybrid. In hybrid mode the
+chunk geometry comes from the same `--chunk-size/--chunk-overlap` args.
+
 Always pass the same values as the manifest's `chunk_sizes`/`chunk_overlaps`;
 the framework cannot read server arguments, so it cannot check this for you.
 

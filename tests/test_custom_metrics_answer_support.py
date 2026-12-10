@@ -40,6 +40,20 @@ def test_refusal_scores_none_not_zero():
     ) is None
 
 
+def test_empty_answer_scores_zero_not_none():
+    # An empty answer has no tokens to support: 0.0 — not None (refusal
+    # path), even though is_refusal_answer treats empties as refusals.
+    assert _support("", ["Israel blockades the Gaza strip."]) == 0.0
+
+
+def test_unicode_punctuation_insensitive():
+    # Unicode quotes and dashes must not block matching: word-boundary
+    # tokenisation, not ASCII-boundary stripping.
+    assert _support(
+        "Gaza", ["\u201cGaza\u201d \u2014 Israel blockade"]
+    ) == pytest.approx(1.0)
+
+
 def test_case_and_punctuation_ignored():
     assert _support(
         "Gaza!", ["GAZA strip under blockade."], ground_truth="gaza"
