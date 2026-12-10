@@ -127,3 +127,53 @@ hit@1 0.674, hit@3 0.856, hit@10 0.982, recall@10 0.751, ndcg@10 0.655, BERT 0.7
    secret.
 4. `pkill -f benchmark.worker` from a remote one-liner kills the calling
    session itself (the pattern matches the ssh bash); kill by PID instead.
+
+## Wave 3 — block e: whole-document retrieval (2026-12-10)
+
+**Question:** does retrieving **entire articles** instead of 512-token
+chunks fix the fixed-MCP decline problem (block b: 679/1000 declined,
+chunks lose the article title the questions name)?
+
+**Setup:** `experiments/transfer/multihop-mcp/e-whole-doc.yaml` — corpus MCP
+server with `--chunk-size 0 --normalize-scores`, top_k 10, otherwise
+identical to block b (1000 questions, qwen3.8-27b, RAGAS off). Prereqs
+merged as PRs #103 (`chunk_size 0` whole-document sentinel in the config
+stack) and #105 (`--normalize-scores`, see
+`2026-12-09-corpus-server-normalize-scores.md`).
+
+Run dir: `results/Enterprise-RAG/transfer-multihop-mcp-e-whole-doc-r3`
+(runs 1–2 in earlier dirs are invalid: deterministic 98304-token context
+overflow — the ranker, not the top_k budget, selected 20–70k-char docs;
+see the normalize-scores change record). Both cells completed cleanly,
+zero overflow errors.
+
+| Cell | hit@1 | hit@3 | hit@5 | hit@10 | nDCG@10 | answer_valid | Ø input tok |
+|---|---|---|---|---|---|---|---|
+| fixed | **0.669** | 0.920 | 0.968 | **0.993** | **0.703** | 59.0 % | ~24k |
+| agentic | 0.343 | 0.475 | 0.504 | 0.520 | 0.351 | 47.2 % | ~31k |
+
+(hit metrics over the 883 questions with gold docs; answer_valid over all
+1000. Metrics from per-sample `custom_scores` in the samples files.)
+
+**Findings:**
+
+1. **Whole-document fixed retrieval is the best cell of the series:**
+   hit@1 0.669 vs block b fixed 0.590, block d Blueprint-tool 0.618, and
+   it matches block a internal (0.674); hit@10 0.993 is saturation,
+   nDCG@10 0.703 a series best. The title-loss hypothesis is confirmed as
+   the main blocker: valid answers rose ~32 % → 59 %, halving the decline
+   rate (the remainder is largely genuine null-queries).
+2. **Agentic collapses in whole-document mode** (hit@1 0.343 vs 0.581 in
+   block b): with 2–3k-token search results per tool call the agent's
+   context fills with long documents and the relevant evidence gets
+   crowded out. Chunked retrieval stays the right unit for agentic mode;
+   whole documents for fixed mode.
+3. Operational: two failed run dirs before the fix (deterministic 400
+   `BadRequestError`, identical token count every attempt) — again the
+   checkpoint cache makes poisoned dirs unreusable; fresh run dir per
+   attempt (`-r3`).
+
+**Open follow-up:** characterize the agentic collapse (tool-result size vs
+agent context window: does a per-call result truncation or a
+"top-k chunks after whole-doc preselect" hybrid restore agentic retrieval
+without losing the title fix?).
