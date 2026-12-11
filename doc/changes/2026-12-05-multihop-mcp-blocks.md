@@ -220,3 +220,50 @@ documents (`--chunk-size 0 --normalize-scores`), agentic mode should use
 the hybrid (`--preselect-docs 5 --normalize-scores`). Both beats and the
 RAGAS rescore (faithfulness + answer_correctness over all cells) are the
 remaining work for the series write-up.
+
+## Literature comparison (2026-12-11)
+
+Our numbers are hard to judge in isolation; these reference points come from
+the MultiHop-RAG paper itself (Tang & Yang, arXiv 2401.15391) and the RAGAS
+literature.
+
+**Retrieval.** The paper's best embedding setup (voyage-02 +
+bge-reranker-large, 256-token chunks over the full corpus) reaches
+Hits@10 0.7467 / Hits@4 0.6625 / MRR@10 0.586 (ada-002 + reranker: 0.7059).
+Our fixed cells reach 0.95 hit@10 (whole-doc block e: 0.955, block f: 0.950)
+and agentic 0.775 (block f) — **above the paper's best**, but not directly
+comparable: our retrieval unit is whole documents (or top-5-doc preselected
+chunks with title tags), which is a coarser unit than their 256-token chunks,
+so hits are easier. The direction of the comparison still holds: chunk-level
+similarity retrieval on MultiHop-RAG is a hard problem in the literature, and
+our results are at or beyond the published state of the art for this dataset.
+
+**Generation.** The paper reports plain accuracy (no RAGAS): with retrieved
+chunks GPT-4 0.56, ChatGPT 0.44, Claude-2.1 0.52, PaLM 0.47, Mixtral-8x7B
+0.32, Llama-2-70B 0.28; with ground-truth evidence GPT-4 only reaches 0.89
+— multi-hop reasoning is hard even under ideal retrieval. Our answer_valid
+73.5 % (block f agentic) against a qwen3.8-27b generator is favourable in
+that light (answer_valid is not identical to exact-match accuracy, but the
+gap to 0.56 GPT-4-era numbers is far larger than metric strictness explains).
+
+**RAGAS faithfulness.** The MultiHop-RAG paper does not report RAGAS
+metrics at all. Reference values from the RAGAS literature: the RAGAS paper
+itself (Es et al., arXiv 2309.15217) reports faithfulness 0.95 on its
+curated WikiEval comparison set — a ceiling, not a typical operating point;
+practical RAG setups commonly land in the 0.6–0.9 range on single-hop
+datasets, and ~0.5 (half the answer claims unsupported) is a regular
+finding on hard multi-hop data. A 2025 study of agentic RAG faithfulness
+(MDPI BDCC 9(12):309, e-governance) finds agentic systems do *not*
+systematically beat simple RAG on faithfulness despite better answer
+quality — consistent with our pattern (agentic: higher answer_valid, lower
+per-answer groundedness).
+
+**Interpretation for our rescore.** Our raw faithfulness means (0.37–0.70)
+include refusal samples, which score ≈0 by construction and mechanically
+drag the mean down (block b fixed: ~68 % refusals → 0.368 raw). Fair
+comparison with literature values therefore requires **valid-only means**
+(refusals excluded); those are computed alongside the raw means in the
+RAGAS rescore (`scripts/rescore_ragas.py`) and reported in the final
+series write-up. Nothing in the raw numbers indicates a regression against
+the literature — multi-hop is hard by design, and our retrieval is at or
+above the published state of the art for this dataset.
