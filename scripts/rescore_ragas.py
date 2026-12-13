@@ -22,7 +22,20 @@ NOT rebuilt — it only affects faithfulness if an answer statement relies on
 the title wording, which is negligible here.
 
 The stored samples are not modified (``results/`` is append-only); means
-and per-sample scores are written to ``<run_dir>/ragas_rescore.json``.
+and per-sample scores are written to ``<run_dir>/ragas_rescore.json``
+(``--out-name`` to change it). Each sample is classified as ``answered``,
+``refusal`` (short "insufficient information"-style answer), ``empty``
+(not judged) or ``no_context`` (not judged). Besides the raw means over all
+judged samples, ``metric_means_answered`` gives the means over answered
+samples only, ``refusals`` splits refusals into correct ones (ground truth is
+"Insufficient information") and unnecessary ones, and ``judge_errors``
+counts samples the critic failed on. Report answered-only faithfulness
+together with the refusal rate: the answered subset alone is a biased
+(easier) selection of questions.
+
+``--configs a,b`` restricts the rescore to configs whose name contains one of
+the substrings. The output is written after every config and configs already
+in it are skipped, so an interrupted rescore resumes where it stopped.
 
 Critic configuration comes from the environment, exactly like a run
 (``EVAL_CRITIC_LLM``, ``EVAL_CRITIC_OPENAI_COMPAT_BASE_URL``/
@@ -52,6 +65,7 @@ from config import load_dotenv, parse_optional_float  # noqa: E402
 
 load_dotenv()
 
+from benchmark.answer_match import states_refusal  # noqa: E402
 from benchmark.evaluation import evaluate_results  # noqa: E402
 
 
@@ -174,26 +188,126 @@ def _contexts(sample: dict, corpus: Corpus) -> list[str]:
     return []
 
 
-def rescore_run(run_dir: str, corpus: Corpus) -> dict:
-    out: dict = {"run_dir": run_dir, "chunking": {
+METRICS = ("faithfulness", "answer_correctness")
+# A pure refusal is short; a long answer that only carries a "the context does
+# not mention X" caveat still makes checkable claims and counts as answered.
+REFUSAL_MAX_WORDS = 30
+
+
+def classify_answer(answer: str | None) -> str:
+    """Return ``empty``, ``refusal`` or ``answered`` for a stored answer."""
+    text = (answer or "").strip()
+    if not text:
+        return "empty"
+    if states_refusal(text) and len(text.split()) <= REFUSAL_MAX_WORDS:
+        return "refusal"
+    return "answered"
+
+
+def _mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _summarise(samples: list[dict], per_sample: list[dict]) -> dict:
+    """Answered-only means, judge errors and refusal split from per-sample rows."""
+    categories = {"answered": 0, "refusal": 0, "empty": 0, "no_context": 0}
+    for row in per_sample:
+        categories[row["category"]] += 1
+    scored = [row for row in per_sample if row["scores"] is not None]
+    answered = [row for row in scored if row["category"] == "answered"]
+    means_answered, valid_answered, judge_errors = {}, {}, {}
+    for metric in METRICS:
+        values = [row["scores"][metric] for row in answered
+                  if row["scores"].get(metric) is not None]
+        mean = _mean(values)
+        if mean is not None:
+            means_answered[metric] = mean
+        valid_answered[metric] = len(values)
+        judge_errors[metric] = sum(1 for row in scored if row["scores"].get(metric) is None)
+    refusal_rows = [row for row in per_sample if row["category"] == "refusal"]
+    on_insufficient = sum(1 for row in refusal_rows if row["ground_truth_insufficient"])
+    return {
+        "answer_categories": categories,
+        "refusals": {
+            "total": len(refusal_rows),
+            "on_insufficient_ground_truth": on_insufficient,
+            "unnecessary": len(refusal_rows) - on_insufficient,
+        },
+        "metric_means_answered": means_answered,
+        "samples_with_valid_scores_answered": valid_answered,
+        "judge_errors": judge_errors,
+    }
+
+
+def _load_existing(out_path: str) -> dict | None:
+    if not os.path.exists(out_path):
+        return None
+    with open(out_path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _write(out: dict, out_path: str) -> None:
+    tmp_path = out_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=2)
+    os.replace(tmp_path, out_path)
+
+
+def rescore_run(
+    run_dir: str,
+    corpus: Corpus,
+    *,
+    evaluate=None,
+    config_filter: tuple[str, ...] | None = None,
+    out_name: str = "ragas_rescore.json",
+) -> dict:
+    """Rescore every config of ``run_dir`` and write ``<run_dir>/<out_name>``.
+
+    ``config_filter``: only configs whose name contains one of the substrings.
+    The output is rewritten after each config, and configs already present in
+    an existing output file are skipped, so an interrupted run resumes.
+    """
+    evaluate = evaluate or evaluate_results
+    out_path = os.path.join(run_dir, out_name)
+    out: dict = _load_existing(out_path) or {"run_dir": run_dir, "chunking": {
         "chunk_size": corpus.chunk_size, "chunk_overlap": corpus.chunk_overlap,
     }, "configs": {}}
     for path in sorted(glob.glob(os.path.join(run_dir, "configs", "*.samples.json.gz"))):
         name = os.path.basename(path)[: len(os.path.basename(path)) - len(".samples.json.gz")]
+        if config_filter and not any(part in name for part in config_filter):
+            continue
+        if name in out["configs"] and "error" not in out["configs"][name]:
+            print(f"[skip] {name}: already in {out_path}", flush=True)
+            continue
         samples = _samples_from(path)
-        usable = [
-            (s, _contexts(s, corpus)) for s in samples
-            if (s.get("answer") or "").strip()
-        ]
-        usable = [(s, c) for s, c in usable if c]
+        per_sample: list[dict] = []
+        usable: list[tuple[dict, list[str], dict]] = []
+        for index, sample in enumerate(samples):
+            category = classify_answer(sample.get("answer"))
+            row = {
+                "index": index,
+                "question": sample.get("question"),
+                "category": category,
+                "ground_truth_insufficient": "insufficient information"
+                in (sample.get("ground_truth") or "").lower(),
+                "scores": None,
+            }
+            per_sample.append(row)
+            if category == "empty":
+                continue
+            contexts = _contexts(sample, corpus)
+            if not contexts:
+                row["category"] = "no_context"
+                continue
+            usable.append((sample, contexts, row))
         if not usable:
             out["configs"][name] = {"error": "no samples with rebuildable contexts"}
             continue
-        result = evaluate_results(
-            questions=[s.get("question") or "" for s, _ in usable],
-            ground_truths=[s.get("ground_truth") or "" for s, _ in usable],
-            answers=[s.get("answer") or "" for s, _ in usable],
-            contexts=[c for _, c in usable],
+        result = evaluate(
+            questions=[s.get("question") or "" for s, _, _ in usable],
+            ground_truths=[s.get("ground_truth") or "" for s, _, _ in usable],
+            answers=[s.get("answer") or "" for s, _, _ in usable],
+            contexts=[c for _, c, _ in usable],
             llm_model=os.getenv("GENERATION_LLM", os.getenv("EVAL_CRITIC_LLM", "gemma3:12b")),
             embedding_model=os.getenv("EMBEDDING_MODEL", "nomic-embed-text:latest"),
             critic_llm_model=os.getenv("EVAL_CRITIC_LLM"),
@@ -211,22 +325,34 @@ def rescore_run(run_dir: str, corpus: Corpus) -> dict:
             critic_temperature=parse_optional_float(os.getenv("EVAL_CRITIC_TEMPERATURE", "0.0")),
             critic_max_workers=int(os.getenv("EVAL_CRITIC_MAX_WORKERS", "1")),
             critic_max_retries=int(os.getenv("EVAL_CRITIC_MAX_RETRIES", "2")),
-            metric_names=("faithfulness", "answer_correctness"),
+            metric_names=METRICS,
         )
         if result.error:
             out["configs"][name] = {"error": result.error}
             print(f"[err] {name}: {result.error}", flush=True)
+            _write(out, out_path)
             continue
+        if len(result.per_sample_scores) != len(usable):
+            out["configs"][name] = {"error": (
+                f"critic returned {len(result.per_sample_scores)} scores "
+                f"for {len(usable)} samples"
+            )}
+            _write(out, out_path)
+            continue
+        for (_, _, row), scores in zip(usable, result.per_sample_scores):
+            row["scores"] = {metric: scores.get(metric) for metric in METRICS}
         out["configs"][name] = {
             "n_rescored": len(usable),
             "n_total": len(samples),
             "metric_means": result.metric_means,
             "samples_with_valid_scores": result.samples_with_valid_scores,
+            **_summarise(samples, per_sample),
+            "per_sample": per_sample,
         }
-        print(f"[ok] {name}: {result.metric_means}", flush=True)
-    out_path = os.path.join(run_dir, "ragas_rescore.json")
-    with open(out_path, "w", encoding="utf-8") as fh:
-        json.dump(out, fh, indent=2)
+        print(f"[ok] {name}: raw {result.metric_means} answered "
+              f"{out['configs'][name]['metric_means_answered']}", flush=True)
+        _write(out, out_path)
+    _write(out, out_path)
     print(f"written {out_path}", flush=True)
     return out
 
@@ -237,11 +363,22 @@ def main() -> int:
     parser.add_argument("--corpus", required=True)
     parser.add_argument("--chunk-size", type=int, default=512)
     parser.add_argument("--chunk-overlap", type=int, default=64)
+    parser.add_argument(
+        "--configs", default="",
+        help="comma-separated substrings; only matching config names are rescored",
+    )
+    parser.add_argument(
+        "--out-name", default="ragas_rescore.json",
+        help="output file name inside each run dir (existing configs are skipped)",
+    )
     args = parser.parse_args()
     corpus = Corpus(args.corpus, args.chunk_size, args.chunk_overlap)
+    config_filter = tuple(p.strip() for p in args.configs.split(",") if p.strip()) or None
     exit_code = 0
     for run_dir in args.run_dirs:
-        result = rescore_run(run_dir, corpus)
+        result = rescore_run(
+            run_dir, corpus, config_filter=config_filter, out_name=args.out_name,
+        )
         if any("error" in v for v in result["configs"].values()):
             exit_code = 1
     return exit_code

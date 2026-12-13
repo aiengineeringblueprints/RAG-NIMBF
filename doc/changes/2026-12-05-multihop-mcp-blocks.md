@@ -267,3 +267,16 @@ RAGAS rescore (`scripts/rescore_ragas.py`) and reported in the final
 series write-up. Nothing in the raw numbers indicates a regression against
 the literature — multi-hop is hard by design, and our retrieval is at or
 above the published state of the art for this dataset.
+
+**Correction (2026-12-13).** `scripts/rescore_ragas.py` did not store
+per-sample scores, so the valid-only means above could not be computed from
+the first rescore. A stricter refusal classifier (`states_refusal` and ≤ 30
+words) shows refusals only matter for the fixed MCP cells (b 679, f 659,
+e 401 of 1000); the internal cells a/d have 3–5, so their 0.68–0.70 is not
+refusal-driven. Agentic cells instead have many empty or one-word answers.
+Compared with the RAG-NIMBF paper (0.89 mean faithfulness on SQuAD) the
+setups also differ in dataset (single- vs multi-hop), judge (Qwen3.5-397B vs
+deepseek-v4-flash with 249 failed samples), and prompt (all wave-4 cells use
+Concise; the paper measured +10 to +13pp for Detailed). The rerun with
+answered-only means and the prompt-control block g are described in
+`doc/changes/2026-12-13-rescore-answered-only-and-prompt-control.md`.
