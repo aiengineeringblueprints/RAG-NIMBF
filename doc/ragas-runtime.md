@@ -159,6 +159,15 @@ python -m benchmark.reporting.ragas_rescore results/runN \
   `refusal` / `empty`) and reports `metric_means_answered` next to the raw
   means; report answered-only faithfulness together with the refusal rate.
   See `doc/changes/2026-12-13-rescore-answered-only-and-prompt-control.md`.
+- **Prompt-template comparisons with in-run RAGAS** (MultiHop blocks g/h):
+  `scripts/analyze_prompt_block.py <run_dir> [--out file.json]` reads the
+  stored per-sample scores (no judge calls) and reports one row per
+  `prompt_template`: refusals split into correct / unnecessary, faithfulness
+  and answer_correctness over all and answered samples with valid-score
+  counts, answer_correctness on answerable vs "Insufficient information"
+  questions, empty answers, median answer length, plus paired bootstrap 95%
+  CIs for the difference of every template pair. See
+  `doc/changes/2026-12-15-block-h-prompt-comparison.md`.
 - The config reports must still be in `configs/`: once
   `python -m benchmark.cleanup --execute` removed a config's working files,
   its answers live only in MLflow and that config is not picked up.
