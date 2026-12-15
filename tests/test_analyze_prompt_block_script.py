@@ -70,6 +70,9 @@ def test_summarise_run_reports_refusal_split_and_answered_only_means(script, tmp
     assert row["ac_answerable"] == pytest.approx((0.8 + 0.2 + 0.1) / 3)
     assert row["ac_insufficient"] == pytest.approx(0.9)
     assert row["n_insufficient"] == 1
+    # faithfulness on the same split: the refusal on c has no score
+    assert row["faith_answerable"] == pytest.approx(0.5)
+    assert row["faith_insufficient"] is None
     # median answer length in words over non-empty answers: 6, 8, 2, 7 -> 6.5
     assert row["median_answer_words"] == pytest.approx(6.5)
 

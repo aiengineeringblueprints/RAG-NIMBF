@@ -67,7 +67,7 @@ from config import load_dotenv, parse_optional_float  # noqa: E402
 
 load_dotenv()
 
-from benchmark.answer_match import classify_answer  # noqa: E402
+from benchmark.answer_match import classify_answer, ground_truth_insufficient  # noqa: E402
 from benchmark.evaluation import evaluate_results  # noqa: E402
 
 
@@ -282,8 +282,7 @@ def rescore_run(
                 "index": index,
                 "question": sample.get("question"),
                 "category": category,
-                "ground_truth_insufficient": "insufficient information"
-                in (sample.get("ground_truth") or "").lower(),
+                "ground_truth_insufficient": ground_truth_insufficient(sample),
                 "scores": None,
             }
             per_sample.append(row)

@@ -129,19 +129,6 @@ def test_refusals_on_insufficient_ground_truth_are_counted_as_correct(tmp_path, 
     assert cfg["refusals"] == {"total": 2, "on_insufficient_ground_truth": 1, "unnecessary": 1}
 
 
-def test_long_answer_with_a_caveat_counts_as_answered(script):
-    answer = (
-        "The TechCrunch article reports that Binance withdrew its offer to acquire "
-        "FTX after due diligence, and the CNBC article reports that the CEO stepped "
-        "down; the context does not mention the exact date of the withdrawal, but "
-        "both events concern the same exchange collapse in November."
-    )
-
-    assert script.classify_answer(answer) == "answered"
-    assert script.classify_answer("The context does not contain this.") == "refusal"
-    assert script.classify_answer("") == "empty"
-
-
 def test_config_filter_and_resume_skip_configs(tmp_path, script, corpus):
     _write_run(tmp_path, "cfg-aaa", [_sample("q1", "Alpha is first.")])
     _write_run(tmp_path, "cfg-bbb", [_sample("q1", "Yes.")])

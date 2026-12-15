@@ -41,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from benchmark.answer_match import classify_answer  # noqa: E402
+from benchmark.answer_match import classify_answer, ground_truth_insufficient  # noqa: E402
 from benchmark.regression.compare import Paired  # noqa: E402
 
 METRICS = ("faithfulness", "answer_correctness")
@@ -59,10 +59,6 @@ def _mean(values: list[float]) -> float | None:
 def _score(sample: dict, metric: str) -> float | None:
     value = (sample.get("ragas_scores") or {}).get(metric)
     return None if value is None else float(value)
-
-
-def _insufficient_ground_truth(sample: dict) -> bool:
-    return "insufficient information" in (sample.get("ground_truth") or "").lower()
 
 
 def load_cells(run_dir: Path) -> dict[str, list[dict]]:
@@ -84,7 +80,7 @@ def load_cells(run_dir: Path) -> dict[str, list[dict]]:
 def summarise_cell(samples: list[dict]) -> dict:
     """Table row for one template (see module docstring)."""
     categories = [classify_answer(s.get("answer")) for s in samples]
-    insufficient = [_insufficient_ground_truth(s) for s in samples]
+    insufficient = [ground_truth_insufficient(s) for s in samples]
     refusals = [i for i, cat in enumerate(categories) if cat == "refusal"]
     correct = sum(1 for i in refusals if insufficient[i])
     row: dict = {
@@ -101,17 +97,26 @@ def summarise_cell(samples: list[dict]) -> dict:
         answered = [v for cat, v in scored if v is not None and cat == "answered"]
         row[metric] = {"all": _mean(valid), "answered": _mean(answered),
                        "valid_all": len(valid), "valid_answered": len(answered)}
-    ac = [_score(s, "answer_correctness") for s in samples]
-    row["ac_answerable"] = _mean([v for v, ins in zip(ac, insufficient) if v is not None and not ins])
-    row["ac_insufficient"] = _mean([v for v, ins in zip(ac, insufficient) if v is not None and ins])
+    # split by ground truth: a gain from answering unanswerable questions shows here
+    for prefix, metric in (("ac", "answer_correctness"), ("faith", "faithfulness")):
+        scores = [_score(s, metric) for s in samples]
+        row[f"{prefix}_answerable"] = _mean([v for v, ins in zip(scores, insufficient)
+                                             if v is not None and not ins])
+        row[f"{prefix}_insufficient"] = _mean([v for v, ins in zip(scores, insufficient)
+                                               if v is not None and ins])
     words = [len(s["answer"].split()) for s, cat in zip(samples, categories) if cat != "empty"]
     row["median_answer_words"] = statistics.median(words) if words else None
     return row
 
 
+def summarise_cells(cells: dict[str, list[dict]]) -> dict[str, dict]:
+    """One table row per prompt template."""
+    return {template: summarise_cell(samples) for template, samples in cells.items()}
+
+
 def summarise_run(run_dir: Path) -> dict[str, dict]:
     """One table row per prompt template of ``run_dir``."""
-    return {template: summarise_cell(samples) for template, samples in load_cells(run_dir).items()}
+    return summarise_cells(load_cells(run_dir))
 
 
 def _sample_key(sample: dict) -> str:
@@ -120,7 +125,7 @@ def _sample_key(sample: dict) -> str:
 
 def _delta_value(sample: dict, metric: str) -> float | None:
     """Per-question value of a ``DELTA_METRICS`` entry (None = not defined)."""
-    insufficient = _insufficient_ground_truth(sample)
+    insufficient = ground_truth_insufficient(sample)
     refused = classify_answer(sample.get("answer")) == "refusal"
     if metric == "refusal_rate":
         return float(refused)
@@ -166,7 +171,7 @@ def main() -> int:
     cells = load_cells(args.run_dir)
     result = {
         "run_dir": str(args.run_dir),
-        "cells": {template: summarise_cell(samples) for template, samples in cells.items()},
+        "cells": summarise_cells(cells),
         "deltas": pairwise_deltas(cells),
     }
     text = json.dumps(result, indent=2)
