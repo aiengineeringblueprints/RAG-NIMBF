@@ -305,6 +305,7 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | f agentic (hybrid) | 726 | 0.572 | 0.572 | 0.513 | 0.513 | 0 | 265 |
 | g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 (12 / 37) | 0 |
 | g Detailed (100 q, e fixed) | 100 | **0.884** | 0.884 | 0.517 | 0.517 | 0 (0 / 0) | 0 |
+| g2 answer_partial (100 q, e fixed) | 100 | 0.579 | 0.757 | **0.662** | 0.767 | 32 (12 / 20) | 0 |
 
 Means differ from the first rescore by at most ~0.02 per cell.
 
@@ -343,6 +344,15 @@ e fixed 142 of 147, f fixed 127 of 130. Real judge failures
 (`LLMDidNotFinishException`, `ContextWindowExceededError`) on answered
 samples are 15–39 per cell, except d Blueprint + MCP tool with 157.
 
-**Next steps:** #109 (empty agentic answers), #110 (prompt template against
-unnecessary refusals), #111 (block h: Concise / Detailed / new template on
+**Anti-refusal template (2026-12-15, #110).** Block g2 re-runs the block g
+cell and questions with the new `answer_partial` template (run dir
+`transfer-multihop-mcp-g2-answer-partial-r1`). Refusals drop from 49 to 32
+(unnecessary 37 → 20) while all 12 "Insufficient information" questions are
+still refused. answer_correctness over all questions rises from 0.544 to
+0.662 (answerable questions only: 0.584 → 0.673), but the extra answers are
+less grounded: answered-only faithfulness falls from 0.883 to 0.757. Details:
+`doc/changes/2026-12-15-answer-partial-prompt-template.md`.
+
+**Next steps:** #109 (empty agentic answers), ~~#110 (prompt template against
+unnecessary refusals)~~ done (block g2 above), #111 (block h: Concise / Detailed / new template on
 all 1000 questions), #112 (write-up with reporting rule).

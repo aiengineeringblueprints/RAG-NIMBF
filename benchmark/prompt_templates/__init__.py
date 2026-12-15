@@ -2,6 +2,7 @@
 
 from benchmark.prompt_templates.types import PromptTemplate
 from benchmark.prompt_templates.abstain_strict import ABSTAIN_STRICT
+from benchmark.prompt_templates.answer_partial import ANSWER_PARTIAL
 from benchmark.prompt_templates.chain_of_note import CHAIN_OF_NOTE
 from benchmark.prompt_templates.cited import CITED
 from benchmark.prompt_templates.concise import CONCISE
@@ -18,6 +19,7 @@ BUILTIN_TEMPLATES: dict[str, PromptTemplate] = {
         CONCISE, DETAILED, FINQA,
         MINIMAL, NO_CONTEXT, COT, CITED,
         ABSTAIN_STRICT, QUESTION_FIRST, CHAIN_OF_NOTE,
+        ANSWER_PARTIAL,
     )
 }
 
