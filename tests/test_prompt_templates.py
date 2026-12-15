@@ -99,10 +99,11 @@ class TestAnswerPartial:
         # The instructed refusal must be recognised by the refusal classifier
         # that splits correct vs unnecessary refusals in reports.
         from benchmark.answer_match import states_refusal
+        from benchmark.prompt_templates.answer_partial import REFUSAL_PHRASE
 
         system = get_template("answer_partial").system_prompt
-        assert "'Insufficient information.'" in system
-        assert states_refusal("Insufficient information.")
+        assert f"EXACTLY '{REFUSAL_PHRASE}'" in system
+        assert states_refusal(REFUSAL_PHRASE)
 
     def test_is_a_plain_template(self):
         t = get_template("answer_partial")

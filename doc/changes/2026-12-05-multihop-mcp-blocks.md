@@ -353,6 +353,6 @@ still refused. answer_correctness over all questions rises from 0.544 to
 less grounded: answered-only faithfulness falls from 0.883 to 0.757. Details:
 `doc/changes/2026-12-15-answer-partial-prompt-template.md`.
 
-**Next steps:** #109 (empty agentic answers), #110 (prompt template against
-unnecessary refusals), #111 (block h: Concise / Detailed / new template on
+**Next steps:** #109 (empty agentic answers), ~~#110 (prompt template against
+unnecessary refusals)~~ done (block g2 above), #111 (block h: Concise / Detailed / new template on
 all 1000 questions), #112 (write-up with reporting rule).

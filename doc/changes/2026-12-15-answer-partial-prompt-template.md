@@ -4,14 +4,16 @@ Date: 2026-12-15
 
 ## Summary
 In the fixed MCP cells on MultiHop-RAG, the generator refuses far too often
-with the `concise` template: 285–563 of 1000 refusals are unnecessary, while
+with the `concise` template: it refuses 285–563 of 1000 questions unnecessarily, while
 answered questions are well grounded and mostly correct (#110). The new
 built-in prompt template `answer_partial` answers on partial or indirect
 evidence and replies `Insufficient information.` only when the context has no
 evidence about the entities or events the question asks about. On the block-e
 fixed cell (100 questions) it cuts refusals from 49 to 32 and raises
-answer_correctness from 0.544 to 0.662, at the cost of lower answered-only
-faithfulness.
+answer_correctness on answerable questions from 0.584 to 0.673, at the cost
+of lower answered-only faithfulness (0.883 → 0.757). Compare templates on
+answerable-question AC: the refusal phrase matches the "Insufficient
+information" ground truth, which also lifts AC over all questions.
 
 ## Changes
 
@@ -26,7 +28,7 @@ post-processing flags. The rules differ from `concise`:
   best supports,
 - answer yes/no questions with "Yes" / "No" when the context points either way,
 - refuse with exactly `Insufficient information.` only when the context has
-  no evidence about the asked entities or events. The phrase matches the
+  no evidence about the asked entities or events (`REFUSAL_PHRASE`). The phrase matches the
   MultiHop ground truth wording and is recognised by
   `answer_match.states_refusal`, so refusal reporting
   (`scripts/rescore_ragas.py`) splits it into correct / unnecessary refusals.

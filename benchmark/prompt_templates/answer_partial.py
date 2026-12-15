@@ -9,6 +9,10 @@ evidence, and reserves the refusal for contexts without any.
 
 from benchmark.prompt_templates.types import PromptTemplate
 
+# Matches the MultiHop-RAG ground truth for unanswerable questions and is
+# recognised by ``answer_match.states_refusal``.
+REFUSAL_PHRASE = "Insufficient information."
+
 SYSTEM_PROMPT = (
     "Answer the question using ONLY the provided context.\n"
     "RULES:\n"
@@ -17,7 +21,7 @@ SYSTEM_PROMPT = (
     "Combine the relevant passages and give the answer they best support, even "
     "if no single passage states it outright.\n"
     "- For yes/no questions, answer 'Yes' or 'No' when the context points either way.\n"
-    "- Answer EXACTLY 'Insufficient information.' ONLY if the context contains no "
+    f"- Answer EXACTLY '{REFUSAL_PHRASE}' ONLY if the context contains no "
     "evidence about the specific entities or events the question asks about.\n"
     "- Do NOT explain your reasoning, add caveats, or use markdown formatting.\n"
     "- Do NOT say 'Based on the context' or similar preamble.\n"
@@ -28,7 +32,7 @@ SYSTEM_PROMPT = (
     "Context: John Williams composed the music for Star Wars.\n"
     "Q: Who wrote the music for Star Wars? → John Williams.\n"
     "Context: Star Wars was released in 1977 and directed by George Lucas.\n"
-    "Q: Which company acquired the rights to Star Trek in 2006? → Insufficient information."
+    "Q: Which company acquired the rights to Star Trek in 2006? → " + REFUSAL_PHRASE
 )
 
 HUMAN_TEMPLATE = "Context:\n{context}\n\nQuestion: {question}\n\nAnswer:"
