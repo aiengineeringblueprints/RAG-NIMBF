@@ -209,7 +209,8 @@ Concrete adapters:
   `FINAL:` line extraction (templates with `final_answer_line`), citation-marker
   stripping, percentage normalization. Prompt templates live in
   `benchmark/prompt_templates/` (`concise`, `detailed`, `finqa`, `minimal`,
-  `no_context`, `cot`, `cited`, `abstain_strict`, `question_first`, `chain_of_note`);
+  `no_context`, `cot`, `cited`, `abstain_strict`, `question_first`, `chain_of_note`,
+  `answer_partial`);
   their `final_answer_line` / `number_contexts` / `strip_citations` flags drive
   context formatting and post-processing.
 

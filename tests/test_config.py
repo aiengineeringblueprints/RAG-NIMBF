@@ -747,6 +747,19 @@ class TestManifestWholeDocumentChunking:
     @patch.dict(os.environ, {
         "LLM_MODELS": "gemma3:4b",
         "EMBEDDING_MODELS": "nomic-embed-text:latest",
+        "CHUNK_SIZES": "500",
+        "CHUNK_OVERLAPS": "100",
+        "CHUNKING_STRATEGIES": "recursive",
+        "PROMPT_TEMPLATES": "concise,answer_partial",
+        "RERANKER_MODELS": "",
+    }, clear=False)
+    def test_answer_partial_template_selectable(self):
+        configs = get_all_combinations()
+        assert {c.prompt_template for c in configs} == {"concise", "answer_partial"}
+
+    @patch.dict(os.environ, {
+        "LLM_MODELS": "gemma3:4b",
+        "EMBEDDING_MODELS": "nomic-embed-text:latest",
         "CHUNK_SIZES": "500,1000",
         "CHUNK_OVERLAPS": "100,200",
         "CHUNKING_STRATEGIES": "semantic",
