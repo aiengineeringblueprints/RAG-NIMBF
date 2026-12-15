@@ -157,9 +157,9 @@ def main() -> None:
         help=(
             "Hybrid retrieval: score whole documents, then return the best "
             "--chunk-size chunks of only the top-N documents, each chunk "
-            "tagged with its article title. Keeps titles (block b's chunk "
-            "title-loss) while keeping retrieval units small (block e's "
-            "whole-document agentic collapse). 0 disables the hybrid."
+            "tagged with its article title. Keeps article titles that plain "
+            "chunking loses while keeping retrieval units small. Scores are "
+            "always length-normalized in this mode. 0 disables the hybrid."
         ),
     )
     args = parser.parse_args()

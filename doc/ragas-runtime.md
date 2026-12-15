@@ -152,6 +152,13 @@ python -m benchmark.reporting.ragas_rescore results/runN \
   returns a different number of per-sample scores than there are samples.
   Samples with an empty answer are sent as `""`, as in the live run.
 - Not yet logged to MLflow; the files under `ragas_rescore/` are the record.
+- **Runs without stored contexts** (MCP runs that keep only retrieval
+  metadata, e.g. the MultiHop-RAG wave-4 blocks): use
+  `scripts/rescore_ragas.py --corpus <corpus>` instead, which rebuilds the
+  contexts from the corpus. It also classifies answers (`answered` /
+  `refusal` / `empty`) and reports `metric_means_answered` next to the raw
+  means; report answered-only faithfulness together with the refusal rate.
+  See `doc/changes/2026-12-13-rescore-answered-only-and-prompt-control.md`.
 - The config reports must still be in `configs/`: once
   `python -m benchmark.cleanup --execute` removed a config's working files,
   its answers live only in MLflow and that config is not picked up.

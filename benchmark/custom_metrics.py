@@ -486,6 +486,7 @@ def compute_custom_metrics(
         # case- and punctuation-insensitive via word-boundary tokenisation.
         if not ans.strip():
             scores["answer_in_context"] = 0.0
+            accum.setdefault("answer_in_context", []).append(0.0)
         elif is_refusal_answer(ans):
             scores["answer_in_context"] = None
         else:
