@@ -86,7 +86,7 @@ The last empty answer in e was a lookup argument validation error (`tool_error`)
   final answer, empty forced answer, empty reply without tool calls, context
   overflow classification, failed forced call not counted, context overflow
   in the forced call with a budget set, budget cut and omit) and `tests/test_config.py::TestMcpAgentToolResultBudget`.
-- Full test suite on the DGX Spark: see the PR.
+- Full test suite on the DGX Spark: 1326 passed.
 - Reruns of the block e agentic cell on the same 100 questions
   (`results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-109-r1`, without
   budget, and `…-r2`, budget 240,000 characters, config hash `1ef9d3ba38`):
@@ -98,8 +98,21 @@ The last empty answer in e was a lookup argument validation error (`tool_error`)
 | r2: fix + budget | **0** | – | 40 | 0.507 (97) | 0.512 (98) | 0.977 | 65,998 |
 
   In r2, 49 of 100 questions hit the budget (86 cut or omitted tool results).
-  All questions used both tool rounds. hit@10 in the wave-4 row is lower
+  All questions used both tool rounds. No r2 answer is empty; the RAGAS judge
+  returned no score for 3 samples (faithfulness) and 2 samples (answer
+  correctness), so those means use n=97 and n=98. hit@10 in the wave-4 row is lower
   because evidence of failed questions was thrown away.
+
+## Known issue found during verification
+The agentic path runs every final answer through `extract_concise_fallback()`
+(a FinQA helper that keeps the last number-like token) whenever
+`llm_answer_value_fallback` is on (default `true`). The fixed path only uses it
+when the stripped answer is empty. In MultiHop-RAG this cuts answers such as
+"Google" or "Taylor Swift" down to fragments like `-034` or `2023`: 85 of 100
+r2 answers, 79 of 100 r1 answers and 414 of 1000 wave-4 e agentic answers are
+number-only. This bug predates #109 and does not cause empty answers, but the
+r1/r2 answer metrics above (RAGAS, answer_in_context, ROUGE, BLEU) are scored
+on these cut answers. Retrieval metrics (hit@10) are not affected.
 
 ## Follow-ups
 - Set `mcp_agent_tool_result_char_budget` in the b and f agentic manifests and

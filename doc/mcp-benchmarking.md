@@ -291,9 +291,9 @@ material for the aggregates and for debugging:
 - `cold_start`, `connection_seconds`, `total_seconds`, `generation_seconds`,
   `retry_count`.
 - Agentic only: `agent_rounds`, `model_calls`, `tool_schema_chars`,
-  `forced_final_answer`, `tool_result_truncated_count`. The model sees each tool result's payload once
-  (`structuredContent` as JSON, else the text content); the full result is
-  kept in `raw_response`.
+  `forced_final_answer`, `tool_result_truncated_count`. The model sees each
+  tool result's payload once (`structuredContent` as JSON, else the text
+  content); the full result is kept in `raw_response`.
 
 ### 4.5 Not measured (yet)
 

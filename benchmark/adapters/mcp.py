@@ -26,6 +26,22 @@ logger = logging.getLogger(__name__)
 
 _SENSITIVE_ARGUMENT_MARKERS = ("authorization", "password", "secret", "token", "key")
 _SAFE_CHILD_ENV = ("PATH", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV")
+_FORCED_FINAL_ANSWER_PROMPT = (
+    "The tool budget is used up. Do not call any more tools. Answer the "
+    "question now using only the tool results above."
+)
+_CONTEXT_OVERFLOW_MARKERS = (
+    "maximum context length",
+    "context_length_exceeded",
+)
+# Sample failure kinds and the aggregate metric that counts each of them.
+_FAILURE_KIND_METRICS = {
+    "transport": "transport_failure_count",
+    "tool_error": "tool_error_count",
+    "agent": "agent_failure_count",
+    "context_overflow": "context_overflow_count",
+    "other": "other_failure_count",
+}
 
 
 class McpToolCallFailure(RuntimeError):
@@ -131,22 +147,25 @@ def _serialize_result(result: Any) -> dict[str, Any]:
     return {"content": str(result)}
 
 
-_FORCED_FINAL_ANSWER_PROMPT = (
-    "The tool budget is used up. Do not call any more tools. Answer the "
-    "question now using only the tool results above."
-)
-
-
-_CONTEXT_OVERFLOW_MARKERS = (
-    "maximum context length",
-    "context_length_exceeded",
-)
-
-
 def _is_context_overflow(exc: Exception) -> bool:
     """True for provider errors saying the prompt exceeds the context window."""
     message = str(exc).lower()
     return any(marker in message for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
+def _classify_failure(exc: Exception) -> str:
+    """Failure kind for an exception no code path has classified yet."""
+    if isinstance(exc, McpToolCallFailure):
+        return "transport"
+    if _is_context_overflow(exc):
+        return "context_overflow"
+    return "other"
+
+
+def _agent_failure(diagnostics: dict[str, Any], exc: Exception) -> Exception:
+    """Mark the sample as an agent failure and return ``exc`` to raise."""
+    diagnostics["failure_kind"] = "agent"
+    return exc
 
 
 def _cut_to_budget(content: str, budget: int) -> str:
@@ -627,13 +646,7 @@ class McpRagAdapter:
                     or bool(getattr(exc, "timed_out", False)),
                     "partial_completion": bool(diagnostics["tool_calls"]),
                     "failure_kind": diagnostics.get("failure_kind")
-                    or (
-                        "transport"
-                        if isinstance(exc, McpToolCallFailure)
-                        else "context_overflow"
-                        if _is_context_overflow(exc)
-                        else "other"
-                    ),
+                    or _classify_failure(exc),
                 }
             )
             logger.warning("MCP sample failed: %s", exc)
@@ -805,12 +818,14 @@ class McpRagAdapter:
                 name = str(tool_call.get("name", ""))
                 arguments = tool_call.get("args", {})
                 if name not in self._tools:
-                    diagnostics["failure_kind"] = "agent"
-                    raise ValueError(f"LLM requested disallowed MCP tool {name!r}")
+                    raise _agent_failure(
+                        diagnostics,
+                        ValueError(f"LLM requested disallowed MCP tool {name!r}"),
+                    )
                 if not isinstance(arguments, dict):
-                    diagnostics["failure_kind"] = "agent"
-                    raise ValueError(
-                        f"MCP tool arguments for {name!r} must be an object"
+                    raise _agent_failure(
+                        diagnostics,
+                        ValueError(f"MCP tool arguments for {name!r} must be an object"),
                     )
                 effective_arguments = {**self.tool_arguments, **arguments}
                 if name == self.tool_name and self.top_k_argument:
@@ -863,17 +878,20 @@ class McpRagAdapter:
             final_text = _message_text(response).strip()
             if not final_text:
                 diagnostics["partial_completion"] = bool(diagnostics["tool_calls"])
-                diagnostics["failure_kind"] = "agent"
-                raise RuntimeError(
-                    f"MCP agent exceeded {self.max_agent_rounds} tool rounds "
-                    "and gave no final answer"
+                raise _agent_failure(
+                    diagnostics,
+                    RuntimeError(
+                        f"MCP agent exceeded {self.max_agent_rounds} tool rounds "
+                        "and gave no final answer"
+                    ),
                 )
             diagnostics["forced_final_answer"] = True
 
         if not final_text:
             diagnostics["empty_response"] = True
-            diagnostics["failure_kind"] = "agent"
-            raise RuntimeError("MCP agent returned an empty final answer")
+            raise _agent_failure(
+                diagnostics, RuntimeError("MCP agent returned an empty final answer")
+            )
         answer = final_text
         if config.llm_answer_value_fallback and answer:
             answer = extract_concise_fallback(answer) or answer
@@ -1027,11 +1045,10 @@ def _aggregate_mcp_metrics(
         "successful_samples": len(active) - failures,
         "failure_count": failures,
         "failure_rate": failures / len(active),
-        "transport_failure_count": failure_kinds.count("transport"),
-        "tool_error_count": failure_kinds.count("tool_error"),
-        "agent_failure_count": failure_kinds.count("agent"),
-        "context_overflow_count": failure_kinds.count("context_overflow"),
-        "other_failure_count": failure_kinds.count("other"),
+        **{
+            metric: failure_kinds.count(kind)
+            for kind, metric in _FAILURE_KIND_METRICS.items()
+        },
         "forced_final_answer_count": sum(
             bool(item.get("forced_final_answer")) for item in active
         ),
