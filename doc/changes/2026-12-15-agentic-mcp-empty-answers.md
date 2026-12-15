@@ -84,8 +84,8 @@ The last empty answer in e was a lookup argument validation error (`tool_error`)
 ## Verification
 - Regression tests in `tests/test_mcp_adapter.py` (payload sent once, forced
   final answer, empty forced answer, empty reply without tool calls, context
-  overflow classification, failed forced call not counted, budget cut and
-  omit) and `tests/test_config.py::TestMcpAgentToolResultBudget`.
+  overflow classification, failed forced call not counted, context overflow
+  in the forced call with a budget set, budget cut and omit) and `tests/test_config.py::TestMcpAgentToolResultBudget`.
 - Full test suite on the DGX Spark: see the PR.
 - Reruns of the block e agentic cell on the same 100 questions
   (`results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-109-r1`, without
@@ -103,8 +103,7 @@ The last empty answer in e was a lookup argument validation error (`tool_error`)
 
 ## Follow-ups
 - Set `mcp_agent_tool_result_char_budget` in the b and f agentic manifests and
-  rerun those cells.
+  rerun those cells (#117, #118); full 1000-question rerun of e (#116).
+- Run-key guard against resuming pre-#109 agentic runs (#115).
 - If an endpoint rejects `tool_choice="none"`, the forced call fails as
-  `failure_kind=other`; not seen with vLLM.
-- No test yet for a context overflow raised in the forced final call while a
-  budget is set.
+  `failure_kind=other`; not seen with vLLM (#119).

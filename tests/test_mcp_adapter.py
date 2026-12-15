@@ -711,3 +711,39 @@ def test_failed_forced_final_answer_is_not_counted_as_forced_answer():
 
     assert output.diagnostics["failure_kind"] == "context_overflow"
     assert metrics["forced_final_answer_count"] == 0
+
+
+def test_context_overflow_in_forced_final_answer_with_budget_is_classified():
+    first = {"contexts": [{"text": "A" * 300, "source": "a.md"}]}
+    second = {"contexts": [{"text": "B" * 300, "source": "b.md"}]}
+    adapter, _ = _agentic_adapter(
+        _fastmcp_result(first),
+        _fastmcp_result(second),
+        model_responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("search", "1", query="a"),
+                    _call("search", "2", query="b"),
+                ],
+            ),
+            BadRequestError("This model's maximum context length is 98304 tokens."),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+    adapter.tool_result_char_budget = 400
+
+    output = adapter.answer({"question": "What?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    forced_call = adapter.llm.calls[1]
+    assert forced_call["tool_choice"] == "none"
+    # The forced call already saw the budget-cut tool results.
+    assert "truncated" in forced_call["messages"][-2].content
+    assert output.answer == ""
+    assert output.answer_valid is False
+    assert output.diagnostics["failure_kind"] == "context_overflow"
+    assert output.diagnostics["tool_result_truncated_count"] == 1
+    assert metrics["context_overflow_count"] == 1
+    assert metrics["forced_final_answer_count"] == 0
