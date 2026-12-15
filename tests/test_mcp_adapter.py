@@ -624,3 +624,58 @@ def test_agentic_classifies_context_window_overflow():
     assert output.diagnostics["failure_kind"] == "context_overflow"
     assert metrics["context_overflow_count"] == 1
     assert metrics["other_failure_count"] == 0
+
+
+def test_agentic_tool_results_are_cut_to_the_per_question_budget():
+    first = {"contexts": [{"text": "A" * 300, "source": "a.md"}]}
+    second = {"contexts": [{"text": "B" * 300, "source": "b.md"}]}
+    third = {"contexts": [{"text": "C" * 300, "source": "c.md"}]}
+    adapter, _ = _agentic_adapter(
+        _fastmcp_result(first),
+        _fastmcp_result(second),
+        _fastmcp_result(third),
+        model_responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("search", "1", query="a"),
+                    _call("search", "2", query="b"),
+                    _call("search", "3", query="c"),
+                ],
+            ),
+            AIMessage(content="A"),
+        ],
+        tools=("search",),
+    )
+    adapter.tool_result_char_budget = 500
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    tool_messages = adapter.llm.calls[1]["messages"][-3:]
+    sent = [message.content for message in tool_messages]
+    assert sent[0] == json.dumps(first)
+    assert sent[1].startswith(json.dumps(second)[: 500 - len(sent[0])])
+    assert "truncated" in sent[1]
+    assert "B" * 300 not in sent[1]
+    assert "C" not in sent[2] and "omitted" in sent[2]
+    assert output.answer == "A"
+    assert output.diagnostics["tool_result_truncated_count"] == 2
+    # Contexts keep what the tool returned; retrieval metrics are unaffected.
+    assert output.contexts == ["A" * 300, "B" * 300, "C" * 300]
+
+
+def test_agentic_tool_results_are_sent_whole_without_a_budget():
+    payload = {"contexts": [{"text": "A" * 5000, "source": "a.md"}]}
+    adapter, _ = _agentic_adapter(
+        _fastmcp_result(payload),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            AIMessage(content="A"),
+        ],
+        tools=("search",),
+    )
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert adapter.llm.calls[1]["messages"][-1].content == json.dumps(payload)
+    assert output.diagnostics["tool_result_truncated_count"] == 0

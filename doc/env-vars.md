@@ -94,6 +94,7 @@ retrieval background: `doc/changes/2026-11-06-hybrid-retrieval.md`.
 | `MCP_EXECUTION_MODE` | `fixed` or `agentic`; defaults to `fixed`. |
 | `MCP_ALLOWED_TOOLS_JSON` | Optional JSON tool-name allowlist for agentic mode. |
 | `MCP_MAX_AGENT_ROUNDS` | Maximum model/tool rounds; defaults to `4`. |
+| `MCP_AGENT_TOOL_RESULT_CHAR_BUDGET` | Agentic only: per-question character budget for tool results sent to the model; results past it are truncated or omitted. `0` (default) disables it. |
 | `MCP_MAX_RETRIES` | Transport exception retries per tool call; defaults to `1`. |
 | `MCP_CONTINUE_ON_ERROR` | Record a failed sample and continue instead of aborting; defaults to `true`. |
 | `MCP_CORPUS_PATH` | Declares the MCP corpus for RAG-vs-MCP fairness validation. |

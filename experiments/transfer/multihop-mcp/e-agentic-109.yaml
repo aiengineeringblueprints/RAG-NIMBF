@@ -5,7 +5,8 @@
 # 528/1000 empty answers: 390 context overflows (every search result was
 # sent to the model twice) and 137 exhausted tool budgets (evidence
 # discarded). The fix sends each tool payload once and forces a final
-# answer without tools when the round budget is used up.
+# answer without tools when the round budget is used up. r2 adds a
+# per-question tool result character budget (see below).
 experiment_name: blueprint-multihop-mcp-e-agentic-109
 
 dataset:
@@ -74,3 +75,8 @@ matrix:
   reranker_models: [null]
   mcp_execution_mode: [agentic]
   mcp_max_agent_rounds: [2]
+  # Per-question tool result budget (#109 r2): r1 still overflowed the 98k
+  # context on 8/100 questions (3-5 parallel whole-document searches x 10
+  # docs). 240k characters ~= 80k tokens at a conservative 3 chars/token,
+  # leaving room for the prompt, tool schemas, and 512 output tokens.
+  mcp_agent_tool_result_char_budget: [240000]

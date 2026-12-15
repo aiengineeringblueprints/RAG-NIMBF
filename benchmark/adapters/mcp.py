@@ -150,6 +150,17 @@ def _is_context_overflow(exc: Exception) -> bool:
     return any(marker in message for marker in _CONTEXT_OVERFLOW_MARKERS)
 
 
+def _cut_to_budget(content: str, budget: int) -> str:
+    """Cut a tool message to the remaining per-question character budget."""
+    if budget <= 0:
+        return "[tool result omitted: tool result budget for this question used up]"
+    return (
+        content[:budget]
+        + f"\n[tool result truncated: {len(content) - budget} of "
+        f"{len(content)} characters cut to fit the tool result budget]"
+    )
+
+
 def _tool_message_content(result: Any) -> str:
     """Render a tool result for the agent model with its payload exactly once.
 
@@ -443,6 +454,7 @@ class McpRagAdapter:
     result_field: str | None
     allowed_tools: tuple[str, ...] = ()
     max_agent_rounds: int = 4
+    tool_result_char_budget: int = 0
     max_retries: int = 1
     retry_backoff_seconds: float = 0.25
     continue_on_error: bool = True
@@ -510,6 +522,7 @@ class McpRagAdapter:
                 _json_list(config.mcp_allowed_tools_json, "MCP_ALLOWED_TOOLS_JSON")
             ),
             max_agent_rounds=int(config.mcp_max_agent_rounds),
+            tool_result_char_budget=int(config.mcp_agent_tool_result_char_budget),
             max_retries=int(config.mcp_max_retries),
             retry_backoff_seconds=float(config.mcp_retry_backoff_seconds),
             continue_on_error=bool(config.mcp_continue_on_error),
@@ -743,6 +756,8 @@ class McpRagAdapter:
         )
         diagnostics["model_calls"] = 0
         diagnostics["tool_schema_chars"] = 0
+        diagnostics["tool_result_truncated_count"] = 0
+        budget_left = self.tool_result_char_budget
         model = self.llm.bind_tools(schemas)
         messages: list[Any] = [
             SystemMessage(
@@ -822,9 +837,15 @@ class McpRagAdapter:
                 ):
                     item["rank"] = offset + int(item["rank"])
                     metadata.append(item)
+                content = _tool_message_content(result)
+                if self.tool_result_char_budget > 0:
+                    if len(content) > budget_left:
+                        diagnostics["tool_result_truncated_count"] += 1
+                        content = _cut_to_budget(content, budget_left)
+                    budget_left = max(0, budget_left - len(content))
                 messages.append(
                     ToolMessage(
-                        content=_tool_message_content(result),
+                        content=content,
                         tool_call_id=str(tool_call.get("id", name)),
                     )
                 )

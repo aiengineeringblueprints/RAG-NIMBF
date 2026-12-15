@@ -140,7 +140,7 @@ matrix:
 | `mcp_result_field` | `MCP_RESULT_FIELD` | Dotted path inside the tool's structured output, e.g. `contexts`. |
 | `mcp_execution_mode` | `MCP_EXECUTION_MODE` | `fixed` or `agentic` (§1). |
 | `mcp_allowed_tools_json` | `MCP_ALLOWED_TOOLS_JSON` | Tools the agent may call; must exist on the server. |
-| `mcp_max_agent_rounds` | `MCP_MAX_AGENT_ROUNDS` | Model/tool rounds before the question fails. Default 4. |
+| `mcp_max_agent_rounds` | `MCP_MAX_AGENT_ROUNDS` | Tool rounds the model may use. If it still requests tools in the last round, those tools run and the model gets one more call with tool calls disabled (`tool_choice="none"`) to answer from the gathered evidence (`forced_final_answer`). Default 4. |
 | `mcp_timeout_seconds` | `MCP_TIMEOUT_SECONDS` | Per-operation timeout. |
 | `mcp_max_retries`, `mcp_retry_backoff_seconds` | `MCP_MAX_RETRIES`, `MCP_RETRY_BACKOFF_SECONDS` | Retries for transport exceptions (not for tool errors). |
 | `mcp_continue_on_error` | `MCP_CONTINUE_ON_ERROR` | Record a failed question and continue (default) instead of aborting the run. |
@@ -237,8 +237,10 @@ them under `adapter_metrics`, including the per-tool dictionary.
 | `failure_count`, `failure_rate` | Questions with an error or an empty response. |
 | `transport_failure_count` | Connection broke or timed out on every retry. Server availability problem. |
 | `tool_error_count` | The server answered with `isError` (it rejected the call). |
-| `agent_failure_count` | The agent called a non-allowed tool, sent non-object arguments, or ran out of rounds. Model problem. |
+| `agent_failure_count` | The agent called a non-allowed tool, sent non-object arguments, or ran out of rounds and gave no final answer even with tools disabled. Model problem. |
+| `context_overflow_count` | The provider rejected a model call because the prompt exceeded the context window (agentic: too many or too large tool results). Budget problem: lower `retrieval_top_k`, rounds, or the retrieval unit size. |
 | `other_failure_count` | Anything else, e.g. the generator call failed. |
+| `forced_final_answer_count` | Agentic questions answered in the extra no-tools call after the round budget was spent. Not a failure; a high count means the budget is tight. |
 | `timed_out_sample_count`, `timeout_attempt_count` | Questions that ended in a timeout / individual timed-out attempts. |
 | `retry_count` | Transport retries across all calls. |
 | `empty_response_count` | Tool or agent returned nothing. |
@@ -282,11 +284,15 @@ material for the aggregates and for debugging:
   password, secret, token, key* are redacted), `attempts`, `attempt_seconds`,
   `total_seconds`, `is_error`, `attempt_errors`, `timeout_attempts`,
   `schema_valid`, `schema_errors` (path and rule only, never argument values).
-- `failure_kind` (`transport` | `tool_error` | `agent` | `other`), `error`,
+- `failure_kind` (`transport` | `tool_error` | `agent` | `context_overflow` |
+  `other`), `error`,
   `error_type`, `timeout`, `partial_completion`, `empty_response`.
 - `cold_start`, `connection_seconds`, `total_seconds`, `generation_seconds`,
   `retry_count`.
-- Agentic only: `agent_rounds`, `model_calls`, `tool_schema_chars`.
+- Agentic only: `agent_rounds`, `model_calls`, `tool_schema_chars`,
+  `forced_final_answer`. The model sees each tool result's payload once
+  (`structuredContent` as JSON, else the text content); the full result is
+  kept in `raw_response`.
 
 ### 4.5 Not measured (yet)
 
@@ -331,7 +337,8 @@ experiments, and say so in the experiment name.
    between systems.
 2. `failure_rate` is low; if not, `failure_kind` tells you whose fault it is
    (`transport` = server/network, `tool_error` = server rejected the call,
-   `agent` = model).
+   `agent` = model, `context_overflow` = tool results exceed the model's
+   context window).
 3. Agentic: `schema_invalid_call_rate` and `duplicate_tool_call_rate` near 0;
    `agent_rounds_max` below `mcp_max_agent_rounds`.
 4. The planned dataset is `jsonl-shared/` (`python -m benchmark.worker plan <manifest>`).

@@ -394,6 +394,7 @@ def _coerce_field_value(key: str, value: Any) -> Any:
         "semantic_breakpoint_amount",
         "llm_performance_call_counts",
         "mcp_max_agent_rounds",
+        "mcp_agent_tool_result_char_budget",
         "mcp_max_retries",
     }:
         if key == "llm_performance_call_counts":
