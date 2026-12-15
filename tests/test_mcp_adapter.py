@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -19,7 +20,12 @@ class FakeToolResult:
 
     def model_dump(self, **kwargs):
         del kwargs
+        # Mirrors mcp.types.CallToolResult: text content and structured
+        # content are both serialized.
         return {
+            "content": [
+                {"type": "text", "text": item.text} for item in self.content
+            ],
             "structuredContent": self.structuredContent,
             "isError": self.isError,
         }
@@ -62,14 +68,26 @@ class FakeAgentModel:
     def __init__(self, responses):
         self.responses = list(responses)
         self.schemas = None
+        self.calls = []
 
-    def bind_tools(self, schemas):
+    def bind_tools(self, schemas, **kwargs):
         self.schemas = schemas
-        return self
+        return _BoundFakeModel(self, kwargs.get("tool_choice"))
+
+
+class _BoundFakeModel:
+    def __init__(self, model, tool_choice):
+        self.model = model
+        self.tool_choice = tool_choice
 
     def invoke(self, messages):
-        del messages
-        return self.responses.pop(0)
+        self.model.calls.append(
+            {"messages": list(messages), "tool_choice": self.tool_choice}
+        )
+        response = self.model.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 @dataclass
@@ -506,3 +524,103 @@ def test_agentic_mode_rejects_disallowed_tool_call():
 
     assert output.answer_valid is False
     assert "disallowed" in output.diagnostics["error"]
+
+
+def _fastmcp_result(structured):
+    """A dict-returning FastMCP tool fills both text and structured content."""
+    return FakeToolResult(
+        structured=structured, texts=[json.dumps(structured, ensure_ascii=False)]
+    )
+
+
+def test_agentic_tool_message_carries_the_tool_payload_only_once():
+    document = "Station Alpha runs on a hydrogen fuel cell. " * 20
+    adapter, _ = _agentic_adapter(
+        _fastmcp_result({"contexts": [{"text": document, "source": "a.md"}]}),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            AIMessage(content="Hydrogen"),
+        ],
+        tools=("search",),
+    )
+
+    output = adapter.answer({"question": "What powers Alpha?"}, Config())
+
+    tool_message = adapter.llm.calls[1]["messages"][-1]
+    assert output.answer == "Hydrogen"
+    assert tool_message.content.count("Station Alpha runs on") == 20
+
+
+def test_agentic_answers_from_gathered_evidence_when_tool_rounds_run_out():
+    adapter, _ = _agentic_adapter(
+        _evidence("Alpha uses hydrogen."),
+        _evidence("Beta uses diesel."),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            AIMessage(content="", tool_calls=[_call("search", "2", query="b")]),
+            AIMessage(content="Hydrogen"),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 2
+
+    output = adapter.answer({"question": "What powers Alpha?"}, Config())
+
+    final_call = adapter.llm.calls[-1]
+    assert output.answer == "Hydrogen"
+    assert output.answer_valid is True
+    assert output.contexts == ["Alpha uses hydrogen.", "Beta uses diesel."]
+    assert final_call["tool_choice"] == "none"
+    assert "Beta uses diesel." in final_call["messages"][-2].content
+    assert output.diagnostics["forced_final_answer"] is True
+    assert output.diagnostics["agent_rounds"] == 2
+    assert output.diagnostics["model_calls"] == 3
+    assert "error" not in output.diagnostics
+
+
+def test_agentic_reports_round_limit_when_forced_final_answer_is_empty():
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            # A provider that ignores tool_choice="none" and keeps calling.
+            AIMessage(content="", tool_calls=[_call("search", "2", query="b")]),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert output.answer == ""
+    assert output.answer_valid is False
+    assert output.diagnostics["failure_kind"] == "agent"
+    assert "no final answer" in output.diagnostics["error"]
+
+
+class BadRequestError(Exception):
+    """Stand-in for openai.BadRequestError (HTTP 400)."""
+
+
+def test_agentic_classifies_context_window_overflow():
+    overflow = BadRequestError(
+        "Error code: 400 - {'error': {'message': \"This model's maximum context "
+        "length is 98304 tokens. However, you requested 512 output tokens and "
+        "your prompt contains at least 97793 input tokens.\"}}"
+    )
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            overflow,
+        ],
+        tools=("search",),
+    )
+
+    output = adapter.answer({"question": "What?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    assert output.answer_valid is False
+    assert output.diagnostics["failure_kind"] == "context_overflow"
+    assert metrics["context_overflow_count"] == 1
+    assert metrics["other_failure_count"] == 0
