@@ -140,7 +140,6 @@ _FORCED_FINAL_ANSWER_PROMPT = (
 _CONTEXT_OVERFLOW_MARKERS = (
     "maximum context length",
     "context_length_exceeded",
-    "context window",
 )
 
 
@@ -168,9 +167,7 @@ def _tool_message_content(result: Any) -> str:
     and ``structuredContent``; dumping the whole result doubled every document
     in the agent context (#109).
     """
-    structured = getattr(result, "structuredContent", None)
-    if structured is None:
-        structured = getattr(result, "structured_content", None)
+    structured = _structured_content(result)
     if structured is not None:
         return json.dumps(structured, ensure_ascii=False, default=str)
     return "\n".join(
@@ -180,10 +177,15 @@ def _tool_message_content(result: Any) -> str:
     )
 
 
-def _result_payload(result: Any, field_path: str | None) -> Any:
+def _structured_content(result: Any) -> Any:
     structured = getattr(result, "structuredContent", None)
     if structured is None:
         structured = getattr(result, "structured_content", None)
+    return structured
+
+
+def _result_payload(result: Any, field_path: str | None) -> Any:
+    structured = _structured_content(result)
     if structured is not None:
         selected = _lookup(structured, field_path)
         if selected is not None:
@@ -855,7 +857,6 @@ class McpRagAdapter:
             # (including the last round's results) was discarded (#109). Ask
             # once more with tool calls disabled so the model answers from it.
             diagnostics["agent_rounds"] = self.max_agent_rounds
-            diagnostics["forced_final_answer"] = True
             messages.append(HumanMessage(content=_FORCED_FINAL_ANSWER_PROMPT))
             final_model = self.llm.bind_tools(schemas, tool_choice="none")
             response = call_model(final_model, self.max_agent_rounds + 1)
@@ -867,9 +868,12 @@ class McpRagAdapter:
                     f"MCP agent exceeded {self.max_agent_rounds} tool rounds "
                     "and gave no final answer"
                 )
+            diagnostics["forced_final_answer"] = True
 
         if not final_text:
             diagnostics["empty_response"] = True
+            diagnostics["failure_kind"] = "agent"
+            raise RuntimeError("MCP agent returned an empty final answer")
         answer = final_text
         if config.llm_answer_value_fallback and answer:
             answer = extract_concise_fallback(answer) or answer

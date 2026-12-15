@@ -679,3 +679,35 @@ def test_agentic_tool_results_are_sent_whole_without_a_budget():
 
     assert adapter.llm.calls[1]["messages"][-1].content == json.dumps(payload)
     assert output.diagnostics["tool_result_truncated_count"] == 0
+
+
+def test_agentic_empty_final_answer_is_a_classified_agent_failure():
+    adapter, _ = _agentic_adapter(
+        model_responses=[AIMessage(content="")],
+        tools=("search",),
+    )
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert output.answer == ""
+    assert output.answer_valid is False
+    assert output.diagnostics["failure_kind"] == "agent"
+    assert "empty final answer" in output.diagnostics["error"]
+
+
+def test_failed_forced_final_answer_is_not_counted_as_forced_answer():
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            BadRequestError("This model's maximum context length is 98304 tokens."),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    assert output.diagnostics["failure_kind"] == "context_overflow"
+    assert metrics["forced_final_answer_count"] == 0
