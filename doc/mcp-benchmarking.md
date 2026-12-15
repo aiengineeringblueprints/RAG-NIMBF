@@ -356,8 +356,11 @@ in the manifest (the shipped ones do) or remove them from `.env`.
 ### 6.3 Known caveats
 
 - **Weak agent models**: very small models answer with clarification
-  questions; the concise-answer fallback can reduce those to fragments such as
-  `-001`, which count as valid answers and inflate `successful_samples`.
+  questions, which count as valid answers and inflate `successful_samples`.
+  Agentic answers are kept verbatim; the concise-answer value fallback
+  (`llm_answer_value_fallback`) applies only to the fixed RAG path, and only
+  when its answer is empty. Before #109 the agentic path ran every answer
+  through it and cut many answers to number fragments such as `-034`.
 - **Span metrics in agentic runs** are averaged over questions that have
   contexts only, so with few such questions they read too high (pre-existing
   behaviour of the gold-doc metrics).

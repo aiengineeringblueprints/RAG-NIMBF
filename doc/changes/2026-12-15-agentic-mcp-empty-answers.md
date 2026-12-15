@@ -85,34 +85,47 @@ The last empty answer in e was a lookup argument validation error (`tool_error`)
 - Regression tests in `tests/test_mcp_adapter.py` (payload sent once, forced
   final answer, empty forced answer, empty reply without tool calls, context
   overflow classification, failed forced call not counted, context overflow
-  in the forced call with a budget set, budget cut and omit) and `tests/test_config.py::TestMcpAgentToolResultBudget`.
-- Full test suite on the DGX Spark: 1326 passed.
+  in the forced call with a budget set, budget cut and omit, agentic answer
+  not cut by the value fallback) and `tests/test_config.py::TestMcpAgentToolResultBudget`.
+- Full test suite on the DGX Spark: 1327 passed.
 - Reruns of the block e agentic cell on the same 100 questions
   (`results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-109-r1`, without
-  budget, and `…-r2`, budget 240,000 characters, config hash `1ef9d3ba38`):
+  budget, `…-r2`, budget 240,000 characters, config hash `1ef9d3ba38`, and
+  `…-r3`, same as r2 plus the value-fallback fix below):
 
 | Run | Empty answers | Failure kinds | Forced final answers | Faithfulness (n) | Answer correctness (n) | hit@10 | Mean input tokens (answered) |
 |---|---|---|---|---|---|---|---|
 | Wave 4 (`e-whole-doc-r3`) | 57 | 43 other (overflow), 14 agent | – | not scored | not scored | 0.489 | 69,493 |
 | r1: fix, no budget | 8 | 8 context_overflow | 38 | 0.532 (92) | 0.532 (100) | 0.955 | 68,513 |
 | r2: fix + budget | **0** | – | 40 | 0.507 (97) | 0.512 (98) | 0.977 | 65,998 |
+| r3: r2 + value-fallback fix | **0** | – | 40 | **0.819** (98) | **0.549** (96) | 0.977 | 65,998 |
 
   In r2, 49 of 100 questions hit the budget (86 cut or omitted tool results).
   All questions used both tool rounds. No r2 answer is empty; the RAGAS judge
   returned no score for 3 samples (faithfulness) and 2 samples (answer
-  correctness), so those means use n=97 and n=98. hit@10 in the wave-4 row is lower
+  correctness), so those means use n=97 and n=98 (r3: n=98 and n=96).
+  r1 and r2 answer metrics are scored on answers cut by the value fallback
+  (next section); r3 is the reference result. r3 reproduces r2's tool calls
+  (temperature 0: same forced count, input tokens and hit@10), so the metric
+  change comes from the uncut answers alone. hit@10 in the wave-4 row is lower
   because evidence of failed questions was thrown away.
 
-## Known issue found during verification
-The agentic path runs every final answer through `extract_concise_fallback()`
+## Value-fallback bug found during verification (fixed)
+Before this change the agentic path ran every final answer through `extract_concise_fallback()`
 (a FinQA helper that keeps the last number-like token) whenever
 `llm_answer_value_fallback` is on (default `true`). The fixed path only uses it
 when the stripped answer is empty. In MultiHop-RAG this cuts answers such as
 "Google" or "Taylor Swift" down to fragments like `-034` or `2023`: 85 of 100
 r2 answers, 79 of 100 r1 answers and 414 of 1000 wave-4 e agentic answers are
-number-only. This bug predates #109 and does not cause empty answers, but the
+number-only. This bug predates #109 and did not cause empty answers, but the
 r1/r2 answer metrics above (RAGAS, answer_in_context, ROUGE, BLEU) are scored
 on these cut answers. Retrieval metrics (hit@10) are not affected.
+
+Fix: the agentic path no longer calls the value fallback. An empty agentic
+answer already fails as a classified `agent` failure, so the fallback had
+nothing to recover there. r3 has 0 number-only answers. Wave-4 agentic answer
+metrics (blocks b, e, f) carry the same distortion; the reruns in #116–#118
+replace them.
 
 ## Follow-ups
 - Set `mcp_agent_tool_result_char_budget` in the b and f agentic manifests and
