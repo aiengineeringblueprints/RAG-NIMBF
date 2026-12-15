@@ -110,6 +110,7 @@ def test_empty_answers_and_judge_errors_are_counted_per_sample(tmp_path, script,
     assert fake.calls == [["Alpha is first.", "Beta is second."]]
     assert cfg["answer_categories"]["empty"] == 1
     assert cfg["judge_errors"] == {"faithfulness": 1, "answer_correctness": 0}
+    assert cfg["judge_errors_by_category"]["faithfulness"] == {"answered": 1, "refusal": 0}
     assert [s["category"] for s in cfg["per_sample"]] == ["answered", "empty", "answered"]
     assert cfg["per_sample"][1]["scores"] is None
     assert cfg["per_sample"][2]["scores"] == {"faithfulness": None, "answer_correctness": 0.6}

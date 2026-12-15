@@ -21,12 +21,16 @@ hybrid against the block-e reference points.
   score 0.0 (no tokens to support); refusal answers score `None` (no claim,
   metric not applicable). Accumulated under
   `custom_scores["answer_in_context"]` like the other custom metrics — no
-  config knob needed. Why: gold-entity mismatches (gold *Gaza*, answer
+  config knob needed. Empty answers count toward the run mean (fix
+  2026-12-15: the review commit had set 0.0 per sample but dropped empties
+  from the mean; the reported 0.518 agentic value predates that and matches
+  the fixed behaviour). Why: gold-entity mismatches (gold *Gaza*, answer
   *Israel*) get BERTScore 0.985; this metric reports ≈ 0 when the answer's
   entities are not supported by the context.
 - **Hybrid retrieval mode** (`examples/corpus_mcp_server.py`):
   `--preselect-docs N`. The server scores whole documents first
-  (length-normalized), then returns the best `--chunk-size` chunks of only
+  (always length-normalized; both the document preselect and the chunk
+  ranking ignore `--normalize-scores` in this mode), then returns the best `--chunk-size` chunks of only
   the top-N preselected documents, each chunk tagged with its article title
   (`"[Title] ..."` prefix; title from the first `#` heading via
   `_doc_title`). Chunks of selected documents are cached per source.

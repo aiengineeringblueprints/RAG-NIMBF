@@ -29,8 +29,10 @@ and per-sample scores are written to ``<run_dir>/ragas_rescore.json``
 judged samples, ``metric_means_answered`` gives the means over answered
 samples only, ``refusals`` splits refusals into correct ones (ground truth is
 "Insufficient information") and unnecessary ones, and ``judge_errors``
-counts samples the critic failed on. Report answered-only faithfulness
-together with the refusal rate: the answered subset alone is a biased
+counts judged samples without a score: real critic failures and refusals the
+critic extracts no checkable claim from (split per answer category in
+``judge_errors_by_category``). Report answered-only faithfulness together with
+the refusal rate: the answered subset alone is a biased
 (easier) selection of questions.
 
 ``--configs a,b`` restricts the rescore to configs whose name contains one of
@@ -170,7 +172,7 @@ def _contexts(sample: dict, corpus: Corpus) -> list[str]:
       original chunk; slight faithfulness bias, noted in the output).
     * empty metadata + ``execution_mode == fixed`` → deterministic replay of
       the server's whole-document search (block e fixed).
-    * empty metadata + agentic mode → None (the actual tool-call contexts
+    * empty metadata + agentic mode → [] (the actual tool-call contexts
       are not stored and cannot be replayed): the sample is skipped.
     """
     rows = sample.get("retrieval_metadata") or []
@@ -180,8 +182,7 @@ def _contexts(sample: dict, corpus: Corpus) -> list[str]:
             text = corpus.context_for(row)
             if text:
                 out.append(text)
-        whole_doc = all("chunk_index" not in row for row in rows)
-        return out if out else []
+        return out
     mode = (sample.get("adapter_diagnostics") or {}).get("execution_mode")
     if mode == "fixed":
         return corpus.search_whole(sample.get("question") or "", top_k=10)
@@ -208,14 +209,14 @@ def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def _summarise(samples: list[dict], per_sample: list[dict]) -> dict:
+def _summarise(per_sample: list[dict]) -> dict:
     """Answered-only means, judge errors and refusal split from per-sample rows."""
     categories = {"answered": 0, "refusal": 0, "empty": 0, "no_context": 0}
     for row in per_sample:
         categories[row["category"]] += 1
     scored = [row for row in per_sample if row["scores"] is not None]
     answered = [row for row in scored if row["category"] == "answered"]
-    means_answered, valid_answered, judge_errors = {}, {}, {}
+    means_answered, valid_answered, judge_errors, errors_by_cat = {}, {}, {}, {}
     for metric in METRICS:
         values = [row["scores"][metric] for row in answered
                   if row["scores"].get(metric) is not None]
@@ -223,7 +224,12 @@ def _summarise(samples: list[dict], per_sample: list[dict]) -> dict:
         if mean is not None:
             means_answered[metric] = mean
         valid_answered[metric] = len(values)
-        judge_errors[metric] = sum(1 for row in scored if row["scores"].get(metric) is None)
+        missing = [row for row in scored if row["scores"].get(metric) is None]
+        judge_errors[metric] = len(missing)
+        errors_by_cat[metric] = {
+            cat: sum(1 for row in missing if row["category"] == cat)
+            for cat in ("answered", "refusal")
+        }
     refusal_rows = [row for row in per_sample if row["category"] == "refusal"]
     on_insufficient = sum(1 for row in refusal_rows if row["ground_truth_insufficient"])
     return {
@@ -236,6 +242,7 @@ def _summarise(samples: list[dict], per_sample: list[dict]) -> dict:
         "metric_means_answered": means_answered,
         "samples_with_valid_scores_answered": valid_answered,
         "judge_errors": judge_errors,
+        "judge_errors_by_category": errors_by_cat,
     }
 
 
@@ -302,6 +309,7 @@ def rescore_run(
             usable.append((sample, contexts, row))
         if not usable:
             out["configs"][name] = {"error": "no samples with rebuildable contexts"}
+            _write(out, out_path)
             continue
         result = evaluate(
             questions=[s.get("question") or "" for s, _, _ in usable],
@@ -346,7 +354,7 @@ def rescore_run(
             "n_total": len(samples),
             "metric_means": result.metric_means,
             "samples_with_valid_scores": result.samples_with_valid_scores,
-            **_summarise(samples, per_sample),
+            **_summarise(per_sample),
             "per_sample": per_sample,
         }
         print(f"[ok] {name}: raw {result.metric_means} answered "

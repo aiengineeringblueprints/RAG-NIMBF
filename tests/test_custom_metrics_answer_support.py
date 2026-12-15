@@ -46,6 +46,18 @@ def test_empty_answer_scores_zero_not_none():
     assert _support("", ["Israel blockades the Gaza strip."]) == 0.0
 
 
+def test_empty_answer_counts_in_run_mean():
+    # Empty answers must drag the run-level mean down, not drop out of it.
+    result = compute_custom_metrics(
+        ["q1", "q2"],
+        ["gaza", "gaza"],
+        ["Gaza", ""],
+        [["Gaza strip"], ["Gaza strip"]],
+    )
+    assert result.metric_means["answer_in_context"] == pytest.approx(0.5)
+    assert result.samples_with_valid_scores["answer_in_context"] == 2
+
+
 def test_unicode_punctuation_insensitive():
     # Unicode quotes and dashes must not block matching: word-boundary
     # tokenisation, not ASCII-boundary stripping.

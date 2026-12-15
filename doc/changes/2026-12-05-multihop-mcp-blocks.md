@@ -303,8 +303,8 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | e agentic (whole docs) | 463 | 0.599 | 0.599 | 0.555 | 0.555 | 0 | 528 |
 | f fixed (hybrid) | 1000 | 0.339 | 0.609 | 0.547 | 0.829 | 659 (116 / 543) | 0 |
 | f agentic (hybrid) | 726 | 0.572 | 0.572 | 0.513 | 0.513 | 0 | 265 |
-| g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 | 0 |
-| g Detailed (100 q, e fixed) | 100 | **0.884** | 0.884 | 0.517 | 0.517 | 0 | 0 |
+| g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 (12 / 37) | 0 |
+| g Detailed (100 q, e fixed) | 100 | **0.884** | 0.884 | 0.517 | 0.517 | 0 (0 / 0) | 0 |
 
 Means differ from the first rescore by at most ~0.02 per cell.
 
@@ -314,6 +314,10 @@ Means differ from the first rescore by at most ~0.02 per cell.
   faithfulness is the same for both templates (0.883 vs 0.884): Detailed
   does not make answers better grounded, it removes the refusals. The
   answer_correctness cost (0.544 → 0.517) is within noise at n = 100.
+  Caveat: Detailed also answers the 12 "Insufficient information"
+  questions in the sample (Concise refuses all 12 correctly), so part of
+  its faithfulness gain comes from answering questions that should be
+  refused. Block h (#111) must report this split.
 - **Raw faithfulness mostly measures refusal behaviour.** Report
   answered-only faithfulness only together with the refusal rate and
   answer_correctness over all questions.

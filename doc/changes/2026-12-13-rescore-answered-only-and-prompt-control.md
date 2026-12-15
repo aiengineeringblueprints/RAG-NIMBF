@@ -27,8 +27,11 @@ measures the prompt-template effect (Concise vs Detailed) on MultiHop-RAG.
   - `answer_categories`: counts per category,
   - `refusals`: `total`, `on_insufficient_ground_truth` (correct refusals, the
     ground truth is "Insufficient information") and `unnecessary`,
-  - `judge_errors`: judged samples the critic returned no score for
-    (`LLMDidNotFinishException`, `ContextWindowExceededError`),
+  - `judge_errors`: judged samples without a score. This includes real
+    critic failures (`LLMDidNotFinishException`,
+    `ContextWindowExceededError`) **and** refusals the critic extracts no
+    checkable claim from; `judge_errors_by_category` splits the count into
+    `answered` and `refusal` (added 2026-12-15),
   - `per_sample`: index, question, category, insufficient-ground-truth flag and
     scores.
 - `--configs a,b` rescoring only configs whose name contains a substring;
