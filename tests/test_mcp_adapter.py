@@ -747,3 +747,20 @@ def test_context_overflow_in_forced_final_answer_with_budget_is_classified():
     assert output.diagnostics["tool_result_truncated_count"] == 1
     assert metrics["context_overflow_count"] == 1
     assert metrics["forced_final_answer_count"] == 0
+
+
+def test_agentic_final_answer_is_not_cut_by_the_value_fallback():
+    final = (
+        "**Google**\n\nThe Verge covered the trial in 2023; see ruling "
+        "2023-034."
+    )
+    adapter, _ = _agentic_adapter(
+        model_responses=[AIMessage(content=final)],
+        tools=("search",),
+    )
+
+    output = adapter.answer({"question": "Which company?"}, Config())
+
+    assert Config.llm_answer_value_fallback is True
+    assert output.answer == final.strip()
+    assert output.answer_valid is True

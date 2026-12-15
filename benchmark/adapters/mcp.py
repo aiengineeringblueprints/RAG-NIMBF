@@ -17,7 +17,7 @@ from typing import Any
 from benchmark.adapters.base import AdapterCapabilities, RagSystemOutput
 from benchmark.costing import estimate_cost_usd
 from benchmark.doc_ids import canonical_doc_id
-from benchmark.generation import extract_concise_fallback, generate_answer, get_llm
+from benchmark.generation import generate_answer, get_llm
 from benchmark.mcp_host import percentile as _percentile
 from benchmark.prompt_templates import get_template
 from benchmark.tracing import traced_model_call
@@ -892,9 +892,11 @@ class McpRagAdapter:
             raise _agent_failure(
                 diagnostics, RuntimeError("MCP agent returned an empty final answer")
             )
+        # No value fallback here: the fixed path only uses it when the stripped
+        # answer is empty, and an empty agentic answer has already failed above.
+        # Applied to a full answer it keeps only the last number-like token
+        # ("Google ... 2023-034" became "-034", #109).
         answer = final_text
-        if config.llm_answer_value_fallback and answer:
-            answer = extract_concise_fallback(answer) or answer
         diagnostics["generation_seconds"] = model_seconds
         elapsed = model_seconds + sum(
             float(call["total_seconds"]) for call in diagnostics["tool_calls"]
