@@ -43,3 +43,23 @@ def test_ocr_manifest_expands_to_parsing_matrix(manifest):
         # Evaluator LLMs must stay off for parsing-only runs.
         assert config.ragas_enabled is False
         assert config.custom_metrics_enabled is False
+
+
+def test_multihop_block_h_manifest_compares_three_prompts_on_1000_questions():
+    """Block h (#111): block-e fixed cell, three prompt templates, in-run RAGAS."""
+    spec = load_experiment_spec(
+        EXPERIMENTS_DIR / "transfer" / "multihop-mcp" / "h-prompt-1000.yaml"
+    )
+    configs = build_configs_from_spec(spec)
+
+    assert sorted(c.prompt_template for c in configs) == [
+        "answer_partial", "concise", "detailed",
+    ]
+    for config in configs:
+        assert config.dataset_sample_size == 1000
+        assert config.retrieval_top_k == 10
+        assert config.chunk_size == 0
+        assert config.mcp_execution_mode == "fixed"
+        assert config.ragas_enabled is True
+        assert list(config.ragas_metrics) == ["faithfulness", "answer_correctness"]
+        assert config.eval_critic_llm == "openai:deepseek-v4-flash"
