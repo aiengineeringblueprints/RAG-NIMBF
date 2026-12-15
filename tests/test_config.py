@@ -1777,3 +1777,50 @@ class TestMlflowEvalDatasetSetting:
         cfg = build_configs_from_spec(spec, base_configs=[_make_config()])[0]
 
         assert cfg.mlflow_eval_dataset_enabled is True
+
+
+# ---------------------------------------------------------------------------
+# MCP agent tool result budget (#109)
+# ---------------------------------------------------------------------------
+
+class TestMcpAgentToolResultBudget:
+    def test_budget_defaults_to_disabled(self):
+        assert _make_config().mcp_agent_tool_result_char_budget == 0
+
+    def test_env_fallback_reads_budget(self, monkeypatch):
+        monkeypatch.setenv("RAG_SYSTEM_ADAPTER", "mcp")
+        monkeypatch.setenv("MCP_COMMAND", "python")
+        monkeypatch.setenv("MCP_AGENT_TOOL_RESULT_CHAR_BUDGET", "260000")
+
+        cfg = get_all_combinations()[0]
+
+        assert cfg.mcp_agent_tool_result_char_budget == 260000
+
+    def test_negative_budget_is_rejected(self):
+        cfg = _make_config(
+            rag_system_adapter="mcp",
+            mcp_transport="stdio",
+            mcp_command="python",
+            mcp_agent_tool_result_char_budget=-1,
+        )
+        with pytest.raises(ValueError, match="mcp_agent_tool_result_char_budget"):
+            validate_benchmark_config(cfg)
+
+    def test_manifest_value_is_parsed_as_int(self):
+        from benchmark.orchestration.matrix import _coerce_field_value
+
+        assert _coerce_field_value("mcp_agent_tool_result_char_budget", "260000") == 260000
+
+    def test_budget_changes_the_run_key_only_when_set(self):
+        base = dict(
+            rag_system_adapter="mcp",
+            mcp_transport="stdio",
+            mcp_command="python",
+            mcp_execution_mode="agentic",
+        )
+        unset = _make_config(**base)
+        disabled = _make_config(**base, mcp_agent_tool_result_char_budget=0)
+        budgeted = _make_config(**base, mcp_agent_tool_result_char_budget=260000)
+
+        assert unset.name == disabled.name
+        assert budgeted.name != unset.name

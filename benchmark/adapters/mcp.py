@@ -17,7 +17,7 @@ from typing import Any
 from benchmark.adapters.base import AdapterCapabilities, RagSystemOutput
 from benchmark.costing import estimate_cost_usd
 from benchmark.doc_ids import canonical_doc_id
-from benchmark.generation import extract_concise_fallback, generate_answer, get_llm
+from benchmark.generation import generate_answer, get_llm
 from benchmark.mcp_host import percentile as _percentile
 from benchmark.prompt_templates import get_template
 from benchmark.tracing import traced_model_call
@@ -26,6 +26,22 @@ logger = logging.getLogger(__name__)
 
 _SENSITIVE_ARGUMENT_MARKERS = ("authorization", "password", "secret", "token", "key")
 _SAFE_CHILD_ENV = ("PATH", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV")
+_FORCED_FINAL_ANSWER_PROMPT = (
+    "The tool budget is used up. Do not call any more tools. Answer the "
+    "question now using only the tool results above."
+)
+_CONTEXT_OVERFLOW_MARKERS = (
+    "maximum context length",
+    "context_length_exceeded",
+)
+# Sample failure kinds and the aggregate metric that counts each of them.
+_FAILURE_KIND_METRICS = {
+    "transport": "transport_failure_count",
+    "tool_error": "tool_error_count",
+    "agent": "agent_failure_count",
+    "context_overflow": "context_overflow_count",
+    "other": "other_failure_count",
+}
 
 
 class McpToolCallFailure(RuntimeError):
@@ -131,10 +147,64 @@ def _serialize_result(result: Any) -> dict[str, Any]:
     return {"content": str(result)}
 
 
-def _result_payload(result: Any, field_path: str | None) -> Any:
+def _is_context_overflow(exc: Exception) -> bool:
+    """True for provider errors saying the prompt exceeds the context window."""
+    message = str(exc).lower()
+    return any(marker in message for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
+def _classify_failure(exc: Exception) -> str:
+    """Failure kind for an exception no code path has classified yet."""
+    if isinstance(exc, McpToolCallFailure):
+        return "transport"
+    if _is_context_overflow(exc):
+        return "context_overflow"
+    return "other"
+
+
+def _agent_failure(diagnostics: dict[str, Any], exc: Exception) -> Exception:
+    """Mark the sample as an agent failure and return ``exc`` to raise."""
+    diagnostics["failure_kind"] = "agent"
+    return exc
+
+
+def _cut_to_budget(content: str, budget: int) -> str:
+    """Cut a tool message to the remaining per-question character budget."""
+    if budget <= 0:
+        return "[tool result omitted: tool result budget for this question used up]"
+    return (
+        content[:budget]
+        + f"\n[tool result truncated: {len(content) - budget} of "
+        f"{len(content)} characters cut to fit the tool result budget]"
+    )
+
+
+def _tool_message_content(result: Any) -> str:
+    """Render a tool result for the agent model with its payload exactly once.
+
+    Dict-returning FastMCP tools fill both ``content`` (the dict as JSON text)
+    and ``structuredContent``; dumping the whole result doubled every document
+    in the agent context (#109).
+    """
+    structured = _structured_content(result)
+    if structured is not None:
+        return json.dumps(structured, ensure_ascii=False, default=str)
+    return "\n".join(
+        str(item.text)
+        for item in getattr(result, "content", ())
+        if getattr(item, "text", None) is not None
+    )
+
+
+def _structured_content(result: Any) -> Any:
     structured = getattr(result, "structuredContent", None)
     if structured is None:
         structured = getattr(result, "structured_content", None)
+    return structured
+
+
+def _result_payload(result: Any, field_path: str | None) -> Any:
+    structured = _structured_content(result)
     if structured is not None:
         selected = _lookup(structured, field_path)
         if selected is not None:
@@ -405,6 +475,7 @@ class McpRagAdapter:
     result_field: str | None
     allowed_tools: tuple[str, ...] = ()
     max_agent_rounds: int = 4
+    tool_result_char_budget: int = 0
     max_retries: int = 1
     retry_backoff_seconds: float = 0.25
     continue_on_error: bool = True
@@ -472,6 +543,7 @@ class McpRagAdapter:
                 _json_list(config.mcp_allowed_tools_json, "MCP_ALLOWED_TOOLS_JSON")
             ),
             max_agent_rounds=int(config.mcp_max_agent_rounds),
+            tool_result_char_budget=int(config.mcp_agent_tool_result_char_budget),
             max_retries=int(config.mcp_max_retries),
             retry_backoff_seconds=float(config.mcp_retry_backoff_seconds),
             continue_on_error=bool(config.mcp_continue_on_error),
@@ -574,11 +646,7 @@ class McpRagAdapter:
                     or bool(getattr(exc, "timed_out", False)),
                     "partial_completion": bool(diagnostics["tool_calls"]),
                     "failure_kind": diagnostics.get("failure_kind")
-                    or (
-                        "transport"
-                        if isinstance(exc, McpToolCallFailure)
-                        else "other"
-                    ),
+                    or _classify_failure(exc),
                 }
             )
             logger.warning("MCP sample failed: %s", exc)
@@ -703,6 +771,8 @@ class McpRagAdapter:
         )
         diagnostics["model_calls"] = 0
         diagnostics["tool_schema_chars"] = 0
+        diagnostics["tool_result_truncated_count"] = 0
+        budget_left = self.tool_result_char_budget
         model = self.llm.bind_tools(schemas)
         messages: list[Any] = [
             SystemMessage(
@@ -720,9 +790,12 @@ class McpRagAdapter:
         model_seconds = 0.0
         final_text = ""
 
-        for round_number in range(1, self.max_agent_rounds + 1):
+        def call_model(bound_model: Any, round_number: int) -> Any:
+            nonlocal model_seconds, input_tokens, output_tokens, total_tokens
             model_started = time.perf_counter()
-            response = traced_model_call(model, messages, round_number=round_number)
+            response = traced_model_call(
+                bound_model, messages, round_number=round_number
+            )
             model_seconds += time.perf_counter() - model_started
             diagnostics["model_calls"] += 1
             diagnostics["tool_schema_chars"] += schema_chars
@@ -731,6 +804,10 @@ class McpRagAdapter:
             output_tokens += usage[1]
             total_tokens += usage[2]
             messages.append(response)
+            return response
+
+        for round_number in range(1, self.max_agent_rounds + 1):
+            response = call_model(model, round_number)
             tool_calls = list(getattr(response, "tool_calls", ()) or ())
             if not tool_calls:
                 final_text = _message_text(response).strip()
@@ -741,12 +818,14 @@ class McpRagAdapter:
                 name = str(tool_call.get("name", ""))
                 arguments = tool_call.get("args", {})
                 if name not in self._tools:
-                    diagnostics["failure_kind"] = "agent"
-                    raise ValueError(f"LLM requested disallowed MCP tool {name!r}")
+                    raise _agent_failure(
+                        diagnostics,
+                        ValueError(f"LLM requested disallowed MCP tool {name!r}"),
+                    )
                 if not isinstance(arguments, dict):
-                    diagnostics["failure_kind"] = "agent"
-                    raise ValueError(
-                        f"MCP tool arguments for {name!r} must be an object"
+                    raise _agent_failure(
+                        diagnostics,
+                        ValueError(f"MCP tool arguments for {name!r} must be an object"),
                     )
                 effective_arguments = {**self.tool_arguments, **arguments}
                 if name == self.tool_name and self.top_k_argument:
@@ -775,24 +854,49 @@ class McpRagAdapter:
                 ):
                     item["rank"] = offset + int(item["rank"])
                     metadata.append(item)
+                content = _tool_message_content(result)
+                if self.tool_result_char_budget > 0:
+                    if len(content) > budget_left:
+                        diagnostics["tool_result_truncated_count"] += 1
+                        content = _cut_to_budget(content, budget_left)
+                    budget_left = max(0, budget_left - len(content))
                 messages.append(
                     ToolMessage(
-                        content=json.dumps(raw, ensure_ascii=False, default=str),
+                        content=content,
                         tool_call_id=str(tool_call.get("id", name)),
                     )
                 )
         else:
-            diagnostics["partial_completion"] = bool(diagnostics["tool_calls"])
-            diagnostics["failure_kind"] = "agent"
-            raise RuntimeError(
-                f"MCP agent exceeded {self.max_agent_rounds} tool rounds"
-            )
+            # Tool budget spent while the model still wanted tools: previously
+            # the sample failed with an empty answer and the gathered evidence
+            # (including the last round's results) was discarded (#109). Ask
+            # once more with tool calls disabled so the model answers from it.
+            diagnostics["agent_rounds"] = self.max_agent_rounds
+            messages.append(HumanMessage(content=_FORCED_FINAL_ANSWER_PROMPT))
+            final_model = self.llm.bind_tools(schemas, tool_choice="none")
+            response = call_model(final_model, self.max_agent_rounds + 1)
+            final_text = _message_text(response).strip()
+            if not final_text:
+                diagnostics["partial_completion"] = bool(diagnostics["tool_calls"])
+                raise _agent_failure(
+                    diagnostics,
+                    RuntimeError(
+                        f"MCP agent exceeded {self.max_agent_rounds} tool rounds "
+                        "and gave no final answer"
+                    ),
+                )
+            diagnostics["forced_final_answer"] = True
 
         if not final_text:
             diagnostics["empty_response"] = True
+            raise _agent_failure(
+                diagnostics, RuntimeError("MCP agent returned an empty final answer")
+            )
+        # No value fallback here: the fixed path only uses it when the stripped
+        # answer is empty, and an empty agentic answer has already failed above.
+        # Applied to a full answer it keeps only the last number-like token
+        # ("Google ... 2023-034" became "-034", #109).
         answer = final_text
-        if config.llm_answer_value_fallback and answer:
-            answer = extract_concise_fallback(answer) or answer
         diagnostics["generation_seconds"] = model_seconds
         elapsed = model_seconds + sum(
             float(call["total_seconds"]) for call in diagnostics["tool_calls"]
@@ -943,10 +1047,13 @@ def _aggregate_mcp_metrics(
         "successful_samples": len(active) - failures,
         "failure_count": failures,
         "failure_rate": failures / len(active),
-        "transport_failure_count": failure_kinds.count("transport"),
-        "tool_error_count": failure_kinds.count("tool_error"),
-        "agent_failure_count": failure_kinds.count("agent"),
-        "other_failure_count": failure_kinds.count("other"),
+        **{
+            metric: failure_kinds.count(kind)
+            for kind, metric in _FAILURE_KIND_METRICS.items()
+        },
+        "forced_final_answer_count": sum(
+            bool(item.get("forced_final_answer")) for item in active
+        ),
         "timed_out_sample_count": sum(bool(item.get("timeout")) for item in active),
         "timeout_attempt_count": timeout_attempts,
         "empty_response_count": sum(

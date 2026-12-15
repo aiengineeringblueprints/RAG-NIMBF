@@ -252,6 +252,9 @@ class BenchmarkConfig:
     mcp_execution_mode: str = "fixed"  # fixed | agentic
     mcp_allowed_tools_json: str | None = None
     mcp_max_agent_rounds: int = 4
+    # Per-question character budget for tool results sent to the agent model;
+    # 0 disables it (#109).
+    mcp_agent_tool_result_char_budget: int = 0
     mcp_max_retries: int = 1
     mcp_retry_backoff_seconds: float = 0.25
     mcp_continue_on_error: bool = True
@@ -414,6 +417,12 @@ class BenchmarkConfig:
                     "mcp_max_retries": self.mcp_max_retries,
                     "mcp_corpus_path": self.mcp_corpus_path,
                 }
+                # Only when set, so run keys of existing MCP configs stay
+                # stable and their runs remain resumable.
+                if self.mcp_agent_tool_result_char_budget:
+                    managed_dimensions["mcp_agent_tool_result_char_budget"] = (
+                        self.mcp_agent_tool_result_char_budget
+                    )
             elif self.rag_system_adapter == "enterprise_rag_mcp":
                 managed_dimensions = {
                     "transport": self.enterprise_rag_mcp_transport,
@@ -574,6 +583,8 @@ def validate_benchmark_config(config: BenchmarkConfig) -> BenchmarkConfig:
             raise ValueError("mcp_timeout_seconds must be positive")
         if config.mcp_max_agent_rounds <= 0:
             raise ValueError("mcp_max_agent_rounds must be positive")
+        if config.mcp_agent_tool_result_char_budget < 0:
+            raise ValueError("mcp_agent_tool_result_char_budget must be non-negative")
         if config.mcp_max_retries < 0:
             raise ValueError("mcp_max_retries must be non-negative")
         if config.mcp_retry_backoff_seconds < 0:
@@ -1149,6 +1160,9 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
     mcp_execution_mode = os.getenv("MCP_EXECUTION_MODE", "fixed").strip().lower()
     mcp_allowed_tools_json = os.getenv("MCP_ALLOWED_TOOLS_JSON") or None
     mcp_max_agent_rounds = int(os.getenv("MCP_MAX_AGENT_ROUNDS", "4"))
+    mcp_agent_tool_result_char_budget = int(
+        os.getenv("MCP_AGENT_TOOL_RESULT_CHAR_BUDGET", "0")
+    )
     mcp_max_retries = int(os.getenv("MCP_MAX_RETRIES", "1"))
     mcp_retry_backoff_seconds = float(
         os.getenv("MCP_RETRY_BACKOFF_SECONDS", "0.25")
@@ -1173,6 +1187,8 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
             raise ValueError("MCP_TIMEOUT_SECONDS must be positive")
         if mcp_max_agent_rounds <= 0:
             raise ValueError("MCP_MAX_AGENT_ROUNDS must be positive")
+        if mcp_agent_tool_result_char_budget < 0:
+            raise ValueError("MCP_AGENT_TOOL_RESULT_CHAR_BUDGET must be non-negative")
         if mcp_max_retries < 0:
             raise ValueError("MCP_MAX_RETRIES must be non-negative")
         if mcp_retry_backoff_seconds < 0:
@@ -1465,6 +1481,7 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
                     mcp_execution_mode=mcp_execution_mode,
                     mcp_allowed_tools_json=mcp_allowed_tools_json,
                     mcp_max_agent_rounds=mcp_max_agent_rounds,
+                    mcp_agent_tool_result_char_budget=mcp_agent_tool_result_char_budget,
                     mcp_max_retries=mcp_max_retries,
                     mcp_retry_backoff_seconds=mcp_retry_backoff_seconds,
                     mcp_continue_on_error=mcp_continue_on_error,
