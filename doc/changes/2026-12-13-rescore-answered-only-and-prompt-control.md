@@ -62,6 +62,13 @@ artificially good. Raw means stay in the output for transparency.
   48 `LLMDidNotFinishException` (output degenerated into repeating the
   few-shot examples up to the token limit) and 201
   `ContextWindowExceededError` on long whole-document contexts.
+- **Correction (2026-12-15):** the per-sample output shows that most
+  faithfulness `judge_errors` in the fixed MCP cells are refusals without a
+  checkable statement (RAGAS extracts no claims), not judge failures:
+  b fixed 286 of 288, e fixed 142 of 147, f fixed 127 of 130. Real judge
+  failures on answered samples are 15–39 per cell, except d Blueprint + MCP
+  tool with 157. Final numbers: `doc/changes/2026-12-05-multihop-mcp-blocks.md`
+  (section "Final RAGAS rescore and prompt control").
 
 ## Behaviour changes and migration
 None for existing callers: default output name and raw fields are unchanged;
@@ -78,7 +85,9 @@ to the old `ragas_rescore.json`, which stays untouched.
   (3) rescore of all remaining cells.
 
 ## Follow-ups
-- Fill answered-only means, refusal rates and block g into the wave-4 table
-  (PR #108) once the overnight queue finishes.
+- ~~Fill answered-only means, refusal rates and block g into the wave-4 table
+  (PR #108).~~ Done 2026-12-15.
+- Empty agentic answers (#109), anti-refusal prompt template (#110),
+  block h on 1000 questions (#111), write-up (#112).
 - `benchmark/reporting/ragas_rescore.py` (stored-context rescore) and this
   script overlap; consolidate once MCP runs store their contexts.

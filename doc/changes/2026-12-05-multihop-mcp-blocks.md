@@ -280,3 +280,65 @@ deepseek-v4-flash with 249 failed samples), and prompt (all wave-4 cells use
 Concise; the paper measured +10 to +13pp for Detailed). The rerun with
 answered-only means and the prompt-control block g are described in
 `doc/changes/2026-12-13-rescore-answered-only-and-prompt-control.md`.
+
+## Final RAGAS rescore and prompt control (2026-12-15)
+
+Judge `openai:deepseek-v4-flash` for all cells (rescore output
+`ragas_rescore_v2.json` per run dir; block g with in-run RAGAS in
+`transfer-multihop-mcp-g-prompt-control-r1`). "Answered" excludes refusals
+(`states_refusal` and ≤ 30 words) and empty answers; refusals are split into
+correct (ground truth "Insufficient information", 117 questions) and
+unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
+(empty answers and samples without rebuildable contexts are not judged).
+
+| Cell | Judged | Faith. all | Faith. answered | AC all | AC answered | Refusals (correct / unnecessary) | Empty |
+|---|---|---|---|---|---|---|---|
+| a k30 + multihop | 1000 | 0.696 | 0.697 | 0.526 | 0.526 | 3 (3 / 0) | 0 |
+| a k30 | 1000 | 0.694 | 0.695 | 0.526 | 0.527 | 4 (4 / 0) | 0 |
+| b fixed (chunks) | 1000 | 0.380 | 0.643 | 0.539 | 0.850 | 679 (116 / 563) | 0 |
+| b agentic (chunks) | 771 | 0.552 | 0.552 | 0.509 | 0.509 | 0 | 220 |
+| d Blueprint RAG-only | 500 | 0.702 | 0.702 | 0.521 | 0.521 | 4 (4 / 0) | 0 |
+| d Blueprint + MCP tool | 483 | 0.755 | 0.755 | 0.539 | 0.539 | 0 | 0 |
+| e fixed (whole docs) | 1000 | 0.639 | **0.835** | **0.601** | 0.751 | 401 (116 / 285) | 0 |
+| e agentic (whole docs) | 463 | 0.599 | 0.599 | 0.555 | 0.555 | 0 | 528 |
+| f fixed (hybrid) | 1000 | 0.339 | 0.609 | 0.547 | 0.829 | 659 (116 / 543) | 0 |
+| f agentic (hybrid) | 726 | 0.572 | 0.572 | 0.513 | 0.513 | 0 | 265 |
+| g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 | 0 |
+| g Detailed (100 q, e fixed) | 100 | **0.884** | 0.884 | 0.517 | 0.517 | 0 | 0 |
+
+Means differ from the first rescore by at most ~0.02 per cell.
+
+**Findings.**
+- **The gap to the RAG-NIMBF paper (0.89) is the prompt.** With the
+  Detailed template, faithfulness on MultiHop reaches 0.884. Answered-only
+  faithfulness is the same for both templates (0.883 vs 0.884): Detailed
+  does not make answers better grounded, it removes the refusals. The
+  answer_correctness cost (0.544 → 0.517) is within noise at n = 100.
+- **Raw faithfulness mostly measures refusal behaviour.** Report
+  answered-only faithfulness only together with the refusal rate and
+  answer_correctness over all questions.
+- **Fixed MCP cells refuse too often, they do not hallucinate.** Answered
+  questions are well grounded (faithfulness 0.61–0.84) and mostly correct
+  (AC 0.75–0.85), but 285–563 of 1000 refusals are unnecessary. 116 of the
+  117 "Insufficient information" questions are refused correctly in every
+  fixed cell.
+- **e fixed remains the best configuration:** best AC over all questions
+  (0.601) and best answered-only faithfulness among the 1000-question cells
+  (0.835).
+- **Agentic cells have no refusals but many empty answers** (220–528 of
+  1000) and one-word answers ("Yes", "No"), which lowers faithfulness
+  (0.55–0.60). Empty answers are not judged, so the fixed-vs-agentic
+  comparison is biased until this is fixed (#109).
+- **d Blueprint + MCP tool has the highest raw faithfulness (0.755)** but
+  only 326 valid faithfulness scores out of 483 judged answers.
+
+**Judge errors (correction of the 2026-12-13 count).** Most missing
+faithfulness scores are not judge failures but refusals without a checkable
+statement (RAGAS extracts no claims, so no score): b fixed 286 of 288,
+e fixed 142 of 147, f fixed 127 of 130. Real judge failures
+(`LLMDidNotFinishException`, `ContextWindowExceededError`) on answered
+samples are 15–39 per cell, except d Blueprint + MCP tool with 157.
+
+**Next steps:** #109 (empty agentic answers), #110 (prompt template against
+unnecessary refusals), #111 (block h: Concise / Detailed / new template on
+all 1000 questions), #112 (write-up with reporting rule).
