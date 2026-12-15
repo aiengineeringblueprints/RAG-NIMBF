@@ -1,0 +1,110 @@
+# Agentic MCP cells: no more silent empty answers (#109)
+
+Date: 2026-12-15
+
+## Summary
+Wave 4 left many agentic MCP answers empty: block b 220/1000, block e 528/1000,
+block f 265/1000. RAGAS then scored only the questions that worked, which
+biased the means. The logs of the old block e agentic cell
+(`results/Enterprise-RAG/transfer-multihop-mcp-e-whole-doc-r3`, config hash
+`455663542e`) show two causes:
+
+1. **Context overflow (390 of 528 in e).** Each tool result was sent to the
+   model as `json.dumps` of the whole `CallToolResult`. Dict-returning FastMCP
+   tools fill both `content` (the dict as JSON text) and `structuredContent`,
+   so every document went into the prompt twice. One 10-document whole-document
+   search came to 258,539 characters instead of 128,181 (~65k tokens). After
+   2–3 parallel searches in round 1, the round-2 call failed with
+   `BadRequestError 400: This model's maximum context length is 98304 tokens.
+   However, you requested 512 output tokens and your prompt contains at least
+   97793 input tokens`. The adapter filed it as `failure_kind=other` and
+   returned `""`.
+2. **Round limit (137 in e, all 220 in b, all 265 in f).** If the model still
+   called tools in its last allowed round, the loop raised
+   `MCP agent exceeded N tool rounds` and threw away all evidence gathered,
+   including the last round's results.
+
+The last empty answer in e was a lookup argument validation error (`tool_error`).
+
+## Changes
+
+### `benchmark/adapters/mcp.py`
+- `_tool_message_content()` renders a tool result for the agent exactly once:
+  `structuredContent` as JSON if present, otherwise the text items joined.
+  `_structured_content()` is shared with `_result_payload()`.
+- When the tool rounds run out, the agent gets one more model call with
+  `bind_tools(..., tool_choice="none")` and a prompt to answer from the
+  evidence it already has (`_FORCED_FINAL_ANSWER_PROMPT`). An answer from this
+  call sets `forced_final_answer=True`. If this call also returns no text, the
+  sample fails with `failure_kind=agent` ("MCP agent exceeded N tool rounds and
+  gave no final answer").
+- A reply with neither tool calls nor text now fails with `failure_kind=agent`
+  ("MCP agent returned an empty final answer") instead of returning `""`.
+- Context-length errors from the model endpoint are classified as
+  `failure_kind=context_overflow` (`_is_context_overflow()`, matched on the
+  OpenAI/vLLM error text).
+- New per-question tool result budget (`tool_result_char_budget`): once the
+  tool results the model has seen in one question reach the budget, later
+  results are cut (`[tool result truncated: …]`) or left out
+  (`[tool result omitted: …]`). Retrieved contexts for scoring keep the full
+  output; only the agent prompt is cut.
+- New aggregate metrics: `context_overflow_count`, `forced_final_answer_count`;
+  new diagnostics field `tool_result_truncated_count`.
+
+### `config.py`, `benchmark/orchestration/matrix.py`
+- `mcp_agent_tool_result_char_budget` (env `MCP_AGENT_TOOL_RESULT_CHAR_BUDGET`,
+  default `0` = off, must be non-negative). It is part of the run key only when
+  non-zero, so the keys of existing configs stay the same.
+
+### Experiments
+- `experiments/transfer/multihop-mcp/e-agentic-109.yaml`: block e agentic cell
+  only, 100 questions, RAGAS faithfulness + answer_correctness, 2 tool rounds,
+  `mcp_agent_tool_result_char_budget: [240000]` (~80k tokens at ~3 chars per
+  token, leaving headroom in the 98,304-token window).
+
+### Docs
+- `doc/mcp-benchmarking.md`: round semantics, failure kinds, new metrics and
+  the budget. `doc/env-vars.md`, `.env.example`: new variable.
+
+## Behaviour changes and migration
+- `mcp_max_agent_rounds: N` now means N tool rounds plus, if needed, one forced
+  answer call without tools: at most N+1 model calls per question. Before, the
+  question failed after N rounds.
+- Agentic samples that failed silently now carry `failure_kind` `agent` or
+  `context_overflow`. Tool messages are half as large as before, so token
+  counts of agentic cells are not comparable with wave-4 numbers.
+- **Do not resume pre-#109 agentic runs with `--run-dir`.** The run key of an
+  agentic config without budget is unchanged, but the adapter behaves
+  differently, so a resumed run would mix old and new samples under one key.
+  Start a new run directory instead.
+- The budget is off by default. Agentic manifests that return large documents
+  (blocks b, e, f) should set it, or context overflows stay possible; they are
+  now reported as `context_overflow` instead of empty answers.
+
+## Verification
+- Regression tests in `tests/test_mcp_adapter.py` (payload sent once, forced
+  final answer, empty forced answer, empty reply without tool calls, context
+  overflow classification, failed forced call not counted, budget cut and
+  omit) and `tests/test_config.py::TestMcpAgentToolResultBudget`.
+- Full test suite on the DGX Spark: see the PR.
+- Reruns of the block e agentic cell on the same 100 questions
+  (`results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-109-r1`, without
+  budget, and `…-r2`, budget 240,000 characters, config hash `1ef9d3ba38`):
+
+| Run | Empty answers | Failure kinds | Forced final answers | Faithfulness (n) | Answer correctness (n) | hit@10 | Mean input tokens (answered) |
+|---|---|---|---|---|---|---|---|
+| Wave 4 (`e-whole-doc-r3`) | 57 | 43 other (overflow), 14 agent | – | not scored | not scored | 0.489 | 69,493 |
+| r1: fix, no budget | 8 | 8 context_overflow | 38 | 0.532 (92) | 0.532 (100) | 0.955 | 68,513 |
+| r2: fix + budget | **0** | – | 40 | 0.507 (97) | 0.512 (98) | 0.977 | 65,998 |
+
+  In r2, 49 of 100 questions hit the budget (86 cut or omitted tool results).
+  All questions used both tool rounds. hit@10 in the wave-4 row is lower
+  because evidence of failed questions was thrown away.
+
+## Follow-ups
+- Set `mcp_agent_tool_result_char_budget` in the b and f agentic manifests and
+  rerun those cells.
+- If an endpoint rejects `tool_choice="none"`, the forced call fails as
+  `failure_kind=other`; not seen with vLLM.
+- No test yet for a context overflow raised in the forced final call while a
+  budget is set.
