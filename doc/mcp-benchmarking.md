@@ -361,6 +361,13 @@ in the manifest (the shipped ones do) or remove them from `.env`.
   (`llm_answer_value_fallback`) applies only to the fixed RAG path, and only
   when its answer is empty. Before #109 the agentic path ran every answer
   through it and cut many answers to number fragments such as `-034`.
+- **Resuming agentic runs across adapter changes**: agentic MCP configs carry
+  a behaviour version (`MCP_AGENTIC_BEHAVIOUR_VERSION` in `config.py`) in the
+  `_managed-<hash>` part of their run key. Since #109 it is `2`, so resuming a
+  pre-#109 agentic run directory with `--run-dir` starts a new config key with
+  fresh samples; the old key stays in `progress.json` as an unfinished entry.
+  Fixed-mode MCP, HTTP and internal configs keep their keys. Bump the version
+  whenever an adapter change makes agentic samples incomparable.
 - **Span metrics in agentic runs** are averaged over questions that have
   contexts only, so with few such questions they read too high (pre-existing
   behaviour of the gold-doc metrics).

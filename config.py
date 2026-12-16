@@ -101,6 +101,11 @@ def _parse_int_list(value: str, env_var_name: str) -> list[int]:
     return result
 
 
+# Behaviour version of the agentic MCP adapter; part of the run key of agentic
+# MCP configs. 2 = since #109 (no version in the key before).
+MCP_AGENTIC_BEHAVIOUR_VERSION = 2
+
+
 @dataclass(frozen=True)
 class BenchmarkConfig:
     llm_model: str
@@ -422,6 +427,14 @@ class BenchmarkConfig:
                 if self.mcp_agent_tool_result_char_budget:
                     managed_dimensions["mcp_agent_tool_result_char_budget"] = (
                         self.mcp_agent_tool_result_char_budget
+                    )
+                # Agentic adapter behaviour changed in #109 (forced final
+                # answer, classified failures). The version keeps resumed
+                # older run directories from mixing samples under one key.
+                # Bump it whenever agentic samples stop being comparable.
+                if self.mcp_execution_mode == "agentic":
+                    managed_dimensions["mcp_agentic_behaviour_version"] = (
+                        MCP_AGENTIC_BEHAVIOUR_VERSION
                     )
             elif self.rag_system_adapter == "enterprise_rag_mcp":
                 managed_dimensions = {

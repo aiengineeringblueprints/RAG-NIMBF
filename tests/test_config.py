@@ -1837,3 +1837,39 @@ class TestMcpAgentToolResultBudget:
 
         assert unset.name == disabled.name
         assert budgeted.name != unset.name
+
+
+# ---------------------------------------------------------------------------
+# Agentic MCP behaviour version in the run key (#115)
+# ---------------------------------------------------------------------------
+
+_KEY_PREFIX = "recursive_cs1000_co200_nomic-embed-text:latest_gemma3:4b_concise"
+_MCP_BASE = dict(rag_system_adapter="mcp", mcp_transport="stdio", mcp_command="python")
+
+
+class TestAgenticMcpBehaviourVersion:
+    # Literal run keys captured from the pre-#115 code. Any deliberate change to
+    # the managed dimensions breaks them; recapture only when that change is
+    # meant to invalidate existing run directories.
+    PRE_109_AGENTIC_KEY = f"{_KEY_PREFIX}_mcp_managed-51ab633e80"
+
+    def test_agentic_key_differs_from_pre_109_key(self):
+        cfg = _make_config(**_MCP_BASE, mcp_execution_mode="agentic")
+
+        assert cfg.name.startswith(f"{_KEY_PREFIX}_mcp_managed-")
+        assert cfg.name != self.PRE_109_AGENTIC_KEY
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected"),
+        [
+            ({}, _KEY_PREFIX),
+            ({"rag_system_adapter": "http"}, f"{_KEY_PREFIX}_http"),
+            (
+                {**_MCP_BASE, "mcp_execution_mode": "fixed"},
+                f"{_KEY_PREFIX}_mcp_managed-393fe9a0af",
+            ),
+        ],
+        ids=["internal", "http", "fixed-mcp"],
+    )
+    def test_non_agentic_keys_are_unchanged(self, overrides, expected):
+        assert _make_config(**overrides).name == expected
