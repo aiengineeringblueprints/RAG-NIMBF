@@ -63,3 +63,24 @@ def test_multihop_block_h_manifest_compares_three_prompts_on_1000_questions():
         assert config.ragas_enabled is True
         assert list(config.ragas_metrics) == ["faithfulness", "answer_correctness"]
         assert config.eval_critic_llm == "openai:deepseek-v4-flash"
+
+
+def test_multihop_block_e_agentic_rerun_manifest_uses_budget_on_1000_questions():
+    """#116: block-e agentic cell rerun on 1000 questions with the #109 fix."""
+    spec = load_experiment_spec(
+        EXPERIMENTS_DIR / "transfer" / "multihop-mcp" / "e-agentic-1000.yaml"
+    )
+    configs = build_configs_from_spec(spec)
+
+    assert len(configs) == 1
+    (config,) = configs
+    assert config.dataset_sample_size == 1000
+    assert config.mcp_execution_mode == "agentic"
+    assert config.mcp_max_agent_rounds == 2
+    assert config.mcp_agent_tool_result_char_budget == 240000
+    assert config.retrieval_top_k == 10
+    assert config.chunk_size == 0
+    assert config.prompt_template == "concise"
+    assert config.ragas_enabled is True
+    assert list(config.ragas_metrics) == ["faithfulness", "answer_correctness"]
+    assert config.eval_critic_llm == "openai:deepseek-v4-flash"
