@@ -60,6 +60,7 @@ scripts import them from there; the classifier tests moved to
 
 ### Docs
 - `doc/ragas-runtime.md`, `doc/00-README.md`: the analysis script.
+- `doc/changes/2026-12-05-multihop-mcp-blocks.md`: block h results.
 
 ## Behaviour changes and migration
 None. `scripts/rescore_ragas.py` still exposes `classify_answer` with the
@@ -80,14 +81,18 @@ same behaviour.
   Block g Concise → Detailed deltas at n = 100: faithfulness +0.302
   [0.223, 0.382], answer_correctness −0.018 [−0.080, 0.044].
 - Full suite on the DGX Spark: 1339 passed.
-- Run (pending, launched 2026-12-15 overnight):
-  `results/Enterprise-RAG/transfer-multihop-mcp-h-prompt-1000-r1`
-  (launcher `tmp/block-h-20261215.sh`, log `logs/block-h-20261215.log`).
+- Run: `results/Enterprise-RAG/transfer-multihop-mcp-h-prompt-1000-r1`
+  (2026-12-15 20:05 → 2026-12-16 09:03, exit 0; launcher
+  `tmp/block-h-20261215.sh`, log `logs/block-h-20261215.log`). Results
+  table, ground-truth split and pairwise CIs in
+  `doc/changes/2026-12-05-multihop-mcp-blocks.md` (section "Final RAGAS
+  rescore and prompt control").
   Bootstrap settings (`N_BOOT`, `SEED`) are module constants of the
   ad-hoc analysis script, versioned in git; ADR-006's YAML file applies to
   the regression benchmark only.
 
 ## Follow-ups
-- Block h results table and deltas in
-  `doc/changes/2026-12-05-multihop-mcp-blocks.md` once the run finishes.
+- The refusal classifier misses long-form declines (Detailed declines most
+  "Insufficient information" questions in > 30 words); refusal counts of
+  long-answer templates are a lower bound.
 - Write-up with the reporting rule (#112).
