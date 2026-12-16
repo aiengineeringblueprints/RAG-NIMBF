@@ -284,3 +284,23 @@ def test_a_caveat_about_the_context_inside_a_long_answer_counts_as_a_decline():
               "However, the document lists DB2 Enterprise Server Edition 10.1 as required "
               "software, and the context does not contain the exact fix pack level to install.")
     assert declines(answer) is True
+
+
+from benchmark.answer_match import classify_answer, ground_truth_insufficient
+
+
+def test_classify_answer_short_refusal_long_caveat_and_empty():
+    caveat = ("Paris is the capital of France and its largest city, home to the "
+              "Louvre and the Eiffel Tower, although the context does not mention "
+              "the population of the metropolitan area in the latest census year.")
+    assert classify_answer("The context does not contain this.") == "refusal"
+    assert classify_answer("Insufficient information.") == "refusal"
+    assert classify_answer(caveat) == "answered"
+    assert classify_answer("   ") == "empty"
+    assert classify_answer(None) == "empty"
+
+
+def test_ground_truth_insufficient_matches_multihop_wording():
+    assert ground_truth_insufficient({"ground_truth": "Insufficient information."})
+    assert not ground_truth_insufficient({"ground_truth": "Paris"})
+    assert not ground_truth_insufficient({})

@@ -110,6 +110,32 @@ def states_refusal(answer: str) -> bool:
     return _states_refusal_normalized(normalize_answer(answer or ""))
 
 
+# A pure refusal ("Insufficient information.") is at most this many words;
+# kept separate from _SHORT_ANSWER_WORDS so the decline threshold can move
+# without changing refusal rates.
+REFUSAL_MAX_WORDS = 30
+
+
+def ground_truth_insufficient(sample: dict) -> bool:
+    """Return whether the sample's ground truth says it is unanswerable."""
+    return "insufficient information" in (sample.get("ground_truth") or "").lower()
+
+
+def classify_answer(answer: str | None) -> str:
+    """Return ``empty``, ``refusal`` or ``answered`` for a generated answer.
+
+    A pure refusal is short: a long answer that only carries a "the context
+    does not mention X" caveat still makes checkable claims and counts as
+    answered. Used for answered-only RAGAS means and refusal rates.
+    """
+    text = (answer or "").strip()
+    if not text:
+        return "empty"
+    if states_refusal(text) and len(text.split()) <= REFUSAL_MAX_WORDS:
+        return "refusal"
+    return "answered"
+
+
 def declines(answer: str) -> bool:
     """Return whether ``answer`` declines, i.e. reports that it cannot answer.
 

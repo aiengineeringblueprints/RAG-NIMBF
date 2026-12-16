@@ -306,6 +306,9 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 (12 / 37) | 0 |
 | g Detailed (100 q, e fixed) | 100 | **0.884** | 0.884 | 0.517 | 0.517 | 0 (0 / 0) | 0 |
 | g2 answer_partial (100 q, e fixed) | 100 | 0.579 | 0.757 | **0.662** | 0.767 | 32 (12 / 20) | 0 |
+| h Concise (e fixed) | 1000 | 0.630 | 0.846 | 0.612 | 0.770 | 399 (116 / 283) | 0 |
+| h Detailed (e fixed) | 1000 | **0.886** | **0.886** | 0.514 | 0.514 | 0 (0 / 0) | 0 |
+| h answer_partial (e fixed) | 1000 | 0.586 | 0.742 | **0.700** | **0.802** | 277 (116 / 161) | 0 |
 
 Means differ from the first rescore by at most ~0.02 per cell.
 
@@ -318,7 +321,7 @@ Means differ from the first rescore by at most ~0.02 per cell.
   Caveat: Detailed also answers the 12 "Insufficient information"
   questions in the sample (Concise refuses all 12 correctly), so part of
   its faithfulness gain comes from answering questions that should be
-  refused. Block h (#111) must report this split.
+  refused. Block h (#111, below) confirms this on 1000 questions.
 - **Raw faithfulness mostly measures refusal behaviour.** Report
   answered-only faithfulness only together with the refusal rate and
   answer_correctness over all questions.
@@ -353,6 +356,58 @@ still refused. answer_correctness over all questions rises from 0.544 to
 less grounded: answered-only faithfulness falls from 0.883 to 0.757. Details:
 `doc/changes/2026-12-15-answer-partial-prompt-template.md`.
 
+**Block h: prompt comparison on 1000 questions (2026-12-16, #111).** The
+block g/g2 cell (e fixed: whole documents, top_k 10, in-run RAGAS with
+`openai:deepseek-v4-flash`) with all three templates on the same 1000
+questions as the wave-4 cells (manifest
+`experiments/transfer/multihop-mcp/h-prompt-1000.yaml`, run dir
+`transfer-multihop-mcp-h-prompt-1000-r1`, table from
+`scripts/analyze_prompt_block.py`). Concise reproduces the e fixed rescore
+(faithfulness 0.630 vs 0.639, AC 0.612 vs 0.601, 399 vs 401 refusals).
+
+Split by ground truth (117 "Insufficient information" questions, 883
+answerable) and answer length:
+
+| Template | AC answerable | AC insufficient | Faith. answerable | Faith. insufficient | Valid faith. / AC | Median answer (words) |
+|---|---|---|---|---|---|---|
+| Concise | 0.657 | 0.267 | 0.670 | 0.070 | 840 / 981 | 7 |
+| Detailed | 0.545 | 0.281 | **0.903** | **0.756** | 983 / 965 | 111 |
+| answer_partial | **0.729** | **0.481** | 0.640 | 0.162 | 981 / 978 | 1 |
+
+Paired differences (candidate − baseline, 95% bootstrap CI, 10 000
+resamples, paired by question; n = questions both cells scored):
+
+| Comparison | Faithfulness | AC all | AC answerable | Refusal rate | Unnecessary refusal rate |
+|---|---|---|---|---|---|
+| Concise → Detailed | +0.264 [0.238, 0.291] (n 828) | −0.100 [−0.120, −0.079] | −0.114 [−0.136, −0.092] | −0.399 [−0.430, −0.368] | −0.320 [−0.352, −0.290] |
+| Concise → answer_partial | −0.004 [−0.031, 0.023] (n 828) | +0.092 [0.070, 0.114] | +0.076 [0.053, 0.099] | −0.122 [−0.146, −0.097] | −0.138 [−0.166, −0.111] |
+| answer_partial → Detailed | +0.303 [0.279, 0.328] (n 964) | −0.189 [−0.210, −0.169] | −0.186 [−0.208, −0.164] | −0.277 [−0.305, −0.250] | −0.182 [−0.207, −0.157] |
+
+- **Detailed wins faithfulness and loses correctness.** The +0.26
+  faithfulness gain over Concise holds at n = 1000, but answer_correctness
+  falls by 0.10 (CI clearly below zero), which block g could not resolve at
+  n = 100. Detailed has no refusals by the classifier (refusal phrase and
+  ≤ 30 words), but on the 117 "Insufficient information" questions most of
+  its answers do decline in prose ("The provided context does not contain
+  …", "Based on the provided context, there is …") and then restate what
+  the context says. Those long declines score faithfulness 0.756 because
+  RAGAS finds supported claims in them, and AC only 0.281. The block g
+  caveat ("Detailed answers the 12 insufficient questions") is therefore
+  partly a classifier artefact: the refusal count of long-form templates is
+  a lower bound. Faithfulness alone would still pick the wrong template.
+- **answer_partial is the best template for correctness.** AC +0.09 over
+  Concise at equal faithfulness (difference within ±0.03), 122 fewer
+  refusals (unnecessary 283 → 161), and still 116 of 117 correct refusals.
+  Its higher AC on the insufficient subset (0.481 vs 0.267) is wording,
+  not behaviour: it refuses with exactly "Insufficient information." (116
+  of 117), which matches the ground truth, while Concise says "I cannot
+  answer from the provided context". Answers are very short (median one
+  word; 327 of 1000 are "Yes."), which explains the low answered-only
+  faithfulness (0.742): one-word answers give RAGAS few claims to check.
+- **Reporting rule confirmed:** report faithfulness only together with
+  answer_correctness, the refusal split and the ground-truth split.
+
 **Next steps:** #109 (empty agentic answers), ~~#110 (prompt template against
-unnecessary refusals)~~ done (block g2 above), #111 (block h: Concise / Detailed / new template on
-all 1000 questions), #112 (write-up with reporting rule).
+unnecessary refusals)~~ done (block g2 above), ~~#111 (block h: Concise /
+Detailed / new template on all 1000 questions)~~ done (block h above), #112
+(write-up with reporting rule).

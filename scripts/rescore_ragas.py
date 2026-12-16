@@ -67,7 +67,7 @@ from config import load_dotenv, parse_optional_float  # noqa: E402
 
 load_dotenv()
 
-from benchmark.answer_match import states_refusal  # noqa: E402
+from benchmark.answer_match import classify_answer, ground_truth_insufficient  # noqa: E402
 from benchmark.evaluation import evaluate_results  # noqa: E402
 
 
@@ -190,19 +190,6 @@ def _contexts(sample: dict, corpus: Corpus) -> list[str]:
 
 
 METRICS = ("faithfulness", "answer_correctness")
-# A pure refusal is short; a long answer that only carries a "the context does
-# not mention X" caveat still makes checkable claims and counts as answered.
-REFUSAL_MAX_WORDS = 30
-
-
-def classify_answer(answer: str | None) -> str:
-    """Return ``empty``, ``refusal`` or ``answered`` for a stored answer."""
-    text = (answer or "").strip()
-    if not text:
-        return "empty"
-    if states_refusal(text) and len(text.split()) <= REFUSAL_MAX_WORDS:
-        return "refusal"
-    return "answered"
 
 
 def _mean(values: list[float]) -> float | None:
@@ -295,8 +282,7 @@ def rescore_run(
                 "index": index,
                 "question": sample.get("question"),
                 "category": category,
-                "ground_truth_insufficient": "insufficient information"
-                in (sample.get("ground_truth") or "").lower(),
+                "ground_truth_insufficient": ground_truth_insufficient(sample),
                 "scores": None,
             }
             per_sample.append(row)

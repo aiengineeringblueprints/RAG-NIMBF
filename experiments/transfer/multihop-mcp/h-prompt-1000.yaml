@@ -1,0 +1,78 @@
+# MultiHop-RAG block h: prompt-template comparison on all 1000 questions (#111).
+# Block g (100 questions) found Detailed raises faithfulness from 0.592 to
+# 0.884 over Concise on the block-e fixed cell, mostly by removing refusals
+# (Detailed also answers the 12 "Insufficient information" questions that
+# Concise refuses correctly). Block g2 tested the answer_partial template
+# (#110): fewer unnecessary refusals, higher answer_correctness, lower
+# answered-only faithfulness. n = 100 leaves differences of a few points in
+# the noise, so this block repeats the comparison on the same 1000 questions
+# as the wave-4 cells with all three templates and in-run RAGAS (same critic,
+# deepseek-v4-flash). Analyse with scripts/analyze_prompt_block.py.
+# Everything else is identical to g-prompt-control.yaml.
+experiment_name: blueprint-multihop-mcp-h-prompt-1000
+dataset:
+  name: jsonl-shared
+  path: datasets/multihop_rag/questions.jsonl
+  corpus_path: datasets/multihop_rag/corpus
+  sample_size: 1000
+
+settings:
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: hybrid
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  dataset_question_field: question
+  dataset_ground_truth_field: ground_truth
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_metrics: [faithfulness, answer_correctness]
+  ragas_enabled: true
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+  # MCP server: local stdio process over the MultiHop-RAG corpus, whole
+  # documents (chunk-size 0). Pinned to the venv interpreter: the runner may
+  # run without an activated venv, and there is no system `python` binary.
+  mcp_transport: stdio
+  mcp_command: .venv/bin/python
+  mcp_args_json:
+    - examples/corpus_mcp_server.py
+    - --corpus
+    - datasets/multihop_rag/corpus
+    # Whole-document retrieval unit: 0 disables chunking server-side.
+    # --normalize-scores: raw TF-IDF term-count scoring lets long documents
+    # dominate every rank (20-70k chars each -> 503k chars for top 10,
+    # context overflow). Length-damped scoring keeps the top-k near the
+    # ~10k-char corpus average (~85k chars / ~21k tokens for top 10).
+    # Keep in sync with chunk_sizes/chunk_overlaps below.
+    - --chunk-size
+    - "0"
+    - --normalize-scores
+  mcp_allowed_tools_json: [search, lookup]
+  mcp_tool_name: search
+  mcp_question_argument: query
+  mcp_top_k_argument: top_k
+  mcp_result_mode: context
+  mcp_result_field: contexts
+  mcp_corpus_path: datasets/multihop_rag/corpus
+  mcp_max_retries: 1
+  mcp_continue_on_error: true
+  mcp_enforce_fairness: true
+
+matrix:
+  rag_system_adapter: [mcp]
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_hybrid_alpha: [0.5]
+  retrieval_top_k: [10]
+  chunking_strategies: [recursive]
+  chunk_sizes: [0]          # whole-document sentinel (varied axis vs block b)
+  chunk_overlaps: [0]
+  prompt_templates: [concise, detailed, answer_partial]
+  reranker_models: [null]
+  mcp_execution_mode: [fixed]
+  mcp_max_agent_rounds: [2]
