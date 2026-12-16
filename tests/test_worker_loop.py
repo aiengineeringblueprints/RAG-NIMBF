@@ -277,7 +277,8 @@ def test_worker_does_not_resume_pre_109_agentic_mcp_samples(
     )
     config = build_configs_from_spec(spec)[0]
     # Managed-dimension hash this MCP surface had before #109 (literal from
-    # the pre-#115 code); the rest of the key is independent of the change.
+    # the pre-#115 code, same as in tests/test_config.py); the rest of the
+    # key is independent of the change.
     pre_109_name = config.name.rsplit("_managed-", 1)[0] + "_managed-51ab633e80"
     pre_109_safe = pre_109_name.replace(":", "_").replace("/", "_")
 

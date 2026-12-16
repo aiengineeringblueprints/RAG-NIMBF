@@ -1848,7 +1848,9 @@ _MCP_BASE = dict(rag_system_adapter="mcp", mcp_transport="stdio", mcp_command="p
 
 
 class TestAgenticMcpBehaviourVersion:
-    # Literal run key of this config before #109 (captured from the pre-#115 code).
+    # Literal run keys captured from the pre-#115 code. Any deliberate change to
+    # the managed dimensions breaks them; recapture only when that change is
+    # meant to invalidate existing run directories.
     PRE_109_AGENTIC_KEY = f"{_KEY_PREFIX}_mcp_managed-51ab633e80"
 
     def test_agentic_key_differs_from_pre_109_key(self):
