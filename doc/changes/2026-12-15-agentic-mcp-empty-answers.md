@@ -73,10 +73,10 @@ The last empty answer in e was a lookup argument validation error (`tool_error`)
 - Agentic samples that failed silently now carry `failure_kind` `agent` or
   `context_overflow`. Tool messages are half as large as before, so token
   counts of agentic cells are not comparable with wave-4 numbers.
-- **Do not resume pre-#109 agentic runs with `--run-dir`.** The run key of an
-  agentic config without budget is unchanged, but the adapter behaves
-  differently, so a resumed run would mix old and new samples under one key.
-  Start a new run directory instead.
+- Resuming a pre-#109 agentic run with `--run-dir` is safe since #115: agentic
+  MCP configs carry a behaviour version in their run key, so the resumed run
+  starts a fresh key instead of appending to the old samples
+  (`doc/changes/2026-12-16-agentic-mcp-run-key-version.md`).
 - The budget is off by default. Agentic manifests that return large documents
   (blocks b, e, f) should set it, or context overflows stay possible; they are
   now reported as `context_overflow` instead of empty answers.
@@ -130,6 +130,6 @@ replace them.
 ## Follow-ups
 - Set `mcp_agent_tool_result_char_budget` in the b and f agentic manifests and
   rerun those cells (#117, #118); full 1000-question rerun of e (#116).
-- Run-key guard against resuming pre-#109 agentic runs (#115).
+- ~~Run-key guard against resuming pre-#109 agentic runs (#115).~~ Done.
 - If an endpoint rejects `tool_choice="none"`, the forced call fails as
   `failure_kind=other`; not seen with vLLM (#119).

@@ -252,6 +252,79 @@ def test_worker_resume_skips_completed_configs(tmp_path, fake_tracking, stubbed_
     assert progress["configs"][configs[0].name]["status"] == "completed"
 
 
+def test_worker_does_not_resume_pre_109_agentic_mcp_samples(
+    tmp_path, fake_tracking, stubbed_data, monkeypatch
+):
+    """A run dir interrupted before #109 must not feed its samples into the new key (#115)."""
+    from benchmark.adapters import RAG_ADAPTER_REGISTRY
+    from benchmark.checkpoint import CheckpointStore
+    from benchmark.generation import GenerationResult
+
+    # Stand in for the MCP adapter; the run key depends on the config only.
+    monkeypatch.setitem(RAG_ADAPTER_REGISTRY, "mcp", _StubAdapter)
+    spec = ExperimentSpec(
+        name="worker-loop",
+        dataset={},
+        settings={
+            "rag_system_adapter": "mcp",
+            "mcp_transport": "stdio",
+            "mcp_command": "python",
+            "mcp_execution_mode": "agentic",
+            "ragas_enabled": False,
+            "custom_metrics_enabled": False,
+        },
+        matrix={},
+    )
+    config = build_configs_from_spec(spec)[0]
+    # Managed-dimension hash this MCP surface had before #109 (literal from
+    # the pre-#115 code); the rest of the key is independent of the change.
+    pre_109_name = config.name.rsplit("_managed-", 1)[0] + "_managed-51ab633e80"
+    pre_109_safe = pre_109_name.replace(":", "_").replace("/", "_")
+
+    run_dir = tmp_path / "run1"
+    configs_dir = run_dir / "configs"
+    configs_dir.mkdir(parents=True)
+    (run_dir / "progress.json").write_text(
+        json.dumps({"configs": {pre_109_name: {"status": "running"}}}),
+        encoding="utf-8",
+    )
+    CheckpointStore(configs_dir / f"{pre_109_safe}_checkpoint.json").save(
+        CheckpointStore.build_record(
+            index=0,
+            question=SAMPLES[0]["question"],
+            contexts=[DOC_A],
+            retrieved_metadata=[],
+            gold_doc_id=None,
+            sample_metadata={},
+            adapter_diagnostics={},
+            result=GenerationResult(
+                answer="-034",
+                ttft_seconds=0.01,
+                total_seconds=0.02,
+                token_count=1,
+                tokens_per_second=50.0,
+                gpu_usage=None,
+            ),
+        )
+    )
+
+    results = ExperimentWorker(
+        [config], WorkerOptions(run_dir=run_dir, experiment_name="worker-loop")
+    ).run()
+
+    assert _StubAdapter.instances == 1
+    assert [r.config_name for r in results] == [config.name]
+    safe_name = config.name.replace(":", "_").replace("/", "_")
+    checkpoint = json.loads(
+        (configs_dir / f"{safe_name}_checkpoint.json").read_text(encoding="utf-8")
+    )
+    assert checkpoint["0"]["gen"]["answer"].startswith("stub answer to:")
+    progress = json.loads((run_dir / "progress.json").read_text(encoding="utf-8"))
+    assert progress["configs"][config.name]["status"] == "completed"
+    assert progress["configs"][pre_109_name]["status"] == "running"
+    assert config.name != pre_109_name
+
+
 def test_worker_writes_benchmark_json_per_config_as_soon_as_it_finishes(
     tmp_path, fake_tracking, stubbed_data, monkeypatch
 ):
