@@ -129,7 +129,8 @@ replace them.
 
 ## Follow-ups
 - Set `mcp_agent_tool_result_char_budget` in the b and f agentic manifests and
-  rerun those cells (#117, #118); full 1000-question rerun of e (#116).
+  rerun those cells (#117, #118); ~~full 1000-question rerun of e (#116)~~
+  done, see `doc/changes/2026-12-17-block-e-agentic-1000-rerun.md`.
 - ~~Run-key guard against resuming pre-#109 agentic runs (#115).~~ Done.
 - If an endpoint rejects `tool_choice="none"`, the forced call fails as
   `failure_kind=other`; not seen with vLLM (#119).

@@ -150,10 +150,23 @@ zero overflow errors.
 | Cell | hit@1 | hit@3 | hit@5 | hit@10 | nDCG@10 | answer_valid | Ø input tok |
 |---|---|---|---|---|---|---|---|
 | fixed | **0.669** | 0.920 | 0.968 | **0.993** | **0.703** | 59.0 % | ~24k |
-| agentic | 0.343 | 0.475 | 0.504 | 0.520 | 0.351 | 47.2 % | ~31k |
+| ~~agentic~~ (superseded, see below) | ~~0.343~~ | ~~0.475~~ | ~~0.504~~ | ~~0.520~~ | ~~0.351~~ | ~~47.2 %~~ | ~~31k~~ |
+| agentic, #116 rerun | 0.650 | 0.881 | 0.930 | 0.974 | 0.634 | 99.8 % | ~63k |
 
 (hit metrics over the 883 questions with gold docs; answer_valid over all
 1000. Metrics from per-sample `custom_scores` in the samples files.)
+
+**Superseded (2026-12-17, #116):** the wave-3 agentic row came from a broken
+adapter: 528 of 1000 answers were empty (390 context overflows because every
+tool result was sent twice, 137 exhausted round budgets that threw the
+evidence away) and the evidence of failed questions was dropped, which is
+why hit@k looked low. The rerun with the #109 fix and a 240,000-character
+tool result budget is in
+`results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-1000-r1` (manifest
+`experiments/transfer/multihop-mcp/e-agentic-1000.yaml`, same 1000
+questions). Finding 2 below is therefore wrong: agentic does not collapse in
+whole-document mode. Details:
+`doc/changes/2026-12-17-block-e-agentic-1000-rerun.md`.
 
 **Findings:**
 
@@ -163,20 +176,22 @@ zero overflow errors.
    nDCG@10 0.703 a series best. The title-loss hypothesis is confirmed as
    the main blocker: valid answers rose ~32 % → 59 %, halving the decline
    rate (the remainder is largely genuine null-queries).
-2. **Agentic collapses in whole-document mode** (hit@1 0.343 vs 0.581 in
+2. ~~**Agentic collapses in whole-document mode** (hit@1 0.343 vs 0.581 in
    block b): with 2–3k-token search results per tool call the agent's
    context fills with long documents and the relevant evidence gets
    crowded out. Chunked retrieval stays the right unit for agentic mode;
-   whole documents for fixed mode.
+   whole documents for fixed mode.~~ Superseded by the #116 rerun above
+   (hit@1 0.650, hit@10 0.974): the collapse was an adapter bug.
 3. Operational: two failed run dirs before the fix (deterministic 400
    `BadRequestError`, identical token count every attempt) — again the
    checkpoint cache makes poisoned dirs unreusable; fresh run dir per
    attempt (`-r3`).
 
-**Open follow-up:** characterize the agentic collapse (tool-result size vs
+~~**Open follow-up:** characterize the agentic collapse (tool-result size vs
 agent context window: does a per-call result truncation or a
 "top-k chunks after whole-doc preselect" hybrid restore agentic retrieval
-without losing the title fix?).
+without losing the title fix?).~~ Closed by #116: there was no collapse
+(see the superseded note above).
 
 ## Wave 4 — block f: hybrid preselect retrieval (2026-12-10)
 
@@ -206,6 +221,9 @@ agent (with `lookup` + multiple rounds) commits to answers much more often.
 1. **The hybrid restores agentic retrieval**: hit@1 0.584 vs 0.343 in block
    e agentic (+0.241), matching block b agentic (0.581) while keeping the
    title visible (answer_valid 73.5 % — a series best; b was 32 %, e 47 %).
+   *Superseded comparison (#116):* the e agentic rerun reaches hit@1 0.650
+   and answer_valid 99.8 %, so whole documents beat the hybrid for agentic
+   mode too.
 2. **Fixed mode pays a price for the small unit**: hit@1 0.652 vs 0.669
    whole-doc (block e) — slightly below, but still clearly above chunked
    block b (0.590). The title tag alone closes most of the chunked-vs-
@@ -300,7 +318,8 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | d Blueprint RAG-only | 500 | 0.702 | 0.702 | 0.521 | 0.521 | 4 (4 / 0) | 0 |
 | d Blueprint + MCP tool | 483 | 0.755 | 0.755 | 0.539 | 0.539 | 0 | 0 |
 | e fixed (whole docs) | 1000 | 0.639 | **0.835** | **0.601** | 0.751 | 401 (116 / 285) | 0 |
-| e agentic (whole docs) | 463 | 0.599 | 0.599 | 0.555 | 0.555 | 0 | 528 |
+| ~~e agentic (whole docs)~~ (superseded) | ~~463~~ | ~~0.599~~ | ~~0.599~~ | ~~0.555~~ | ~~0.555~~ | ~~0~~ | ~~528~~ |
+| e agentic (whole docs), #116 rerun | 998 | 0.822 | 0.823 | 0.533 | 0.534 | 0 | 2 |
 | f fixed (hybrid) | 1000 | 0.339 | 0.609 | 0.547 | 0.829 | 659 (116 / 543) | 0 |
 | f agentic (hybrid) | 726 | 0.572 | 0.572 | 0.513 | 0.513 | 0 | 265 |
 | g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 (12 / 37) | 0 |
@@ -310,7 +329,13 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | h Detailed (e fixed) | 1000 | **0.886** | **0.886** | 0.514 | 0.514 | 0 (0 / 0) | 0 |
 | h answer_partial (e fixed) | 1000 | 0.586 | 0.742 | **0.700** | **0.802** | 277 (116 / 161) | 0 |
 
-Means differ from the first rescore by at most ~0.02 per cell.
+Means differ from the first rescore by at most ~0.02 per cell. The e agentic
+rerun row (#116) comes from
+`results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-1000-r1`, scored in
+the run itself (not by the rescore); its two empty answers are `tool_error`
+failures. "Refusals 0" counts only short declines; see
+`doc/changes/2026-12-17-block-e-agentic-1000-rerun.md` for the long prose
+declines.
 
 **Findings.**
 - **The gap to the RAG-NIMBF paper (0.89) is the prompt.** With the
@@ -336,7 +361,9 @@ Means differ from the first rescore by at most ~0.02 per cell.
 - **Agentic cells have no refusals but many empty answers** (220–528 of
   1000) and one-word answers ("Yes", "No"), which lowers faithfulness
   (0.55–0.60). Empty answers are not judged, so the fixed-vs-agentic
-  comparison is biased until this is fixed (#109).
+  comparison is biased until this is fixed (#109). *Update (#116):* after the
+  fix, e agentic has 2 empty answers out of 1000, faithfulness 0.822 and AC
+  0.533; the b and f agentic rows are still pre-fix (#117, #118).
 - **d Blueprint + MCP tool has the highest raw faithfulness (0.755)** but
   only 326 valid faithfulness scores out of 483 judged answers.
 
@@ -407,7 +434,8 @@ resamples, paired by question; n = questions both cells scored):
 - **Reporting rule confirmed:** report faithfulness only together with
   answer_correctness, the refusal split and the ground-truth split.
 
-**Next steps:** #109 (empty agentic answers), ~~#110 (prompt template against
+**Next steps:** ~~#109 (empty agentic answers)~~ done, ~~#116 (e agentic
+rerun)~~ done (row above), ~~#110 (prompt template against
 unnecessary refusals)~~ done (block g2 above), ~~#111 (block h: Concise /
 Detailed / new template on all 1000 questions)~~ done (block h above), #112
 (write-up with reporting rule).
