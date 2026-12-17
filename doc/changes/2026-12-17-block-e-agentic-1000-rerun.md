@@ -123,7 +123,7 @@ the #116 rerun row, not the wave-3 row.
 
 ## Follow-ups
 - b and f agentic reruns (#117, #118).
-- Count long prose declines as refusals, or report them separately.
+- Count long prose declines as refusals, or report them separately (#125).
 - `lookup` tool errors when the agent leaves out `source_id`: return a
-  tool error message to the agent instead of failing the question.
-- Try `mcp_agent_max_rounds: 3` to cut forced answers (391).
+  tool error message to the agent instead of failing the question (#124).
+- Try `mcp_agent_max_rounds: 3` to cut forced answers (391) (#126).
