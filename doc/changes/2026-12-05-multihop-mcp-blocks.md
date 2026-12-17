@@ -150,7 +150,7 @@ zero overflow errors.
 | Cell | hit@1 | hit@3 | hit@5 | hit@10 | nDCG@10 | answer_valid | Ø input tok |
 |---|---|---|---|---|---|---|---|
 | fixed | **0.669** | 0.920 | 0.968 | **0.993** | **0.703** | 59.0 % | ~24k |
-| ~~agentic~~ (superseded, see below) | ~~0.343~~ | ~~0.475~~ | ~~0.504~~ | ~~0.520~~ | ~~0.351~~ | ~~47.2 %~~ | ~~~31k~~ |
+| ~~agentic~~ (superseded, see below) | ~~0.343~~ | ~~0.475~~ | ~~0.504~~ | ~~0.520~~ | ~~0.351~~ | ~~47.2 %~~ | ~~31k~~ |
 | agentic, #116 rerun | 0.650 | 0.881 | 0.930 | 0.974 | 0.634 | 99.8 % | ~63k |
 
 (hit metrics over the 883 questions with gold docs; answer_valid over all
@@ -176,22 +176,22 @@ whole-document mode. Details:
    nDCG@10 0.703 a series best. The title-loss hypothesis is confirmed as
    the main blocker: valid answers rose ~32 % → 59 %, halving the decline
    rate (the remainder is largely genuine null-queries).
-2. ~~**Agentic collapses in whole-document mode**~~ (superseded by the #116
-   rerun above: hit@1 0.650, hit@10 0.974) (hit@1 0.343 vs 0.581 in
+2. ~~**Agentic collapses in whole-document mode** (hit@1 0.343 vs 0.581 in
    block b): with 2–3k-token search results per tool call the agent's
    context fills with long documents and the relevant evidence gets
    crowded out. Chunked retrieval stays the right unit for agentic mode;
-   whole documents for fixed mode.
+   whole documents for fixed mode.~~ Superseded by the #116 rerun above
+   (hit@1 0.650, hit@10 0.974): the collapse was an adapter bug.
 3. Operational: two failed run dirs before the fix (deterministic 400
    `BadRequestError`, identical token count every attempt) — again the
    checkpoint cache makes poisoned dirs unreusable; fresh run dir per
    attempt (`-r3`).
 
-**Open follow-up** (closed by #116: there was no collapse, see the
-superseded note above): characterize the agentic collapse (tool-result size vs
+~~**Open follow-up:** characterize the agentic collapse (tool-result size vs
 agent context window: does a per-call result truncation or a
 "top-k chunks after whole-doc preselect" hybrid restore agentic retrieval
-without losing the title fix?).
+without losing the title fix?).~~ Closed by #116: there was no collapse
+(see the superseded note above).
 
 ## Wave 4 — block f: hybrid preselect retrieval (2026-12-10)
 

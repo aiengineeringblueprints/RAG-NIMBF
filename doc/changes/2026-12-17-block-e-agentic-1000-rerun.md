@@ -48,7 +48,8 @@ Answers and RAGAS (`scripts/analyze_prompt_block.py`):
 | answer_valid | 47.2 % | **99.8 %** |
 | Mean input tokens (all) | ~31k | ~63k |
 
-Valid scores: faithfulness 979 (978 answered), answer correctness 974 (972
+"All" means all 998 judged answers (the 2 empty answers are not judged);
+"answered" is the answered-only mean of `scripts/analyze_prompt_block.py`. Valid scores: faithfulness 979 (978 answered), answer correctness 974 (972
 answered). Split by ground truth: faithfulness 0.893 on answerable, 0.289 on
 insufficient-information questions; answer correctness 0.560 / 0.324.
 
@@ -92,9 +93,10 @@ Bootstrap with 10,000 resamples, seed 0, 95 % CI, agentic minus fixed:
    documents (hit@1 0.650 vs 0.669, hit@10 0.974 vs 0.993). It is clearly
    better than the hybrid block f (hit@1 0.584).
 3. **Agentic answers like the Detailed template**, even with the concise
-   template: median answer 165 words, no short refusals. Faithfulness 0.822
-   is close to h Detailed (0.886), and answer correctness 0.533 is close
-   to h Detailed (0.514). Against e fixed Concise, faithfulness is higher
+   template: median answer 165 words, no short refusals. Like h Detailed
+   (faithfulness 0.886, answer correctness 0.514) it trades answer
+   correctness for faithfulness, though its faithfulness (0.822) stays
+   below h Detailed. Against e fixed Concise, faithfulness is higher
    and answer correctness is lower (both CIs exclude 0).
 4. **The refusal counter misses prose declines.** The refusal classifier
    only counts declines of 30 words or less, so it reports 0. A regex finds
@@ -114,7 +116,7 @@ the #116 rerun row, not the wave-3 row.
 ## Verification
 - `pytest tests/test_experiment_manifests.py` on the Spark: 5 passed (new
   test red before the manifest, green after).
-- Full suite on the Spark: see the PR.
+- Full suite on the Spark: 1345 passed.
 - The analysis script reproduces the wave-3 table (hit@1 0.343, answer_valid
   47.2 %, ~31k tokens) from the old run dir, so the old and new numbers are
   computed the same way.

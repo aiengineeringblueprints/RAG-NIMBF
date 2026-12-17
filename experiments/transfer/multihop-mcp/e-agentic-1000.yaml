@@ -2,7 +2,7 @@
 # with the #109 fix (tool payload sent once, forced final answer, classified
 # failures, no value fallback on agentic answers) and the per-question tool
 # result budget. Identical to e-agentic-109.yaml except sample_size 1000: the
-# same deterministic 1000-question sample as e-whole-doc.yaml (wave 4), whose
+# same deterministic 1000-question sample as e-whole-doc.yaml (wave 3), whose
 # agentic numbers (528/1000 empty answers, 414 number-only answers) this run
 # replaces. Write to a new run directory.
 experiment_name: blueprint-multihop-mcp-e-agentic-1000
