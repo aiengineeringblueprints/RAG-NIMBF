@@ -1003,6 +1003,32 @@ def test_context_overflow_in_forced_answer_is_not_mistaken_for_tool_choice():
     assert "tool_choice_error" not in output.diagnostics
 
 
+class InternalServerError(Exception):
+    """Stand-in for openai.InternalServerError (HTTP 500)."""
+
+    status_code = 500
+
+
+def test_server_error_echoing_tool_choice_is_not_a_rejection():
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            InternalServerError(
+                "Error code: 500 - worker crashed (request: tool_choice='none')"
+            ),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert len(adapter.llm.calls) == 2  # no fallback
+    assert output.diagnostics["failure_kind"] == "other"
+    assert "tool_choice_error" not in output.diagnostics
+
+
 def test_agentic_final_answer_is_not_cut_by_the_value_fallback():
     final = (
         "**Google**\n\nThe Verge covered the trial in 2023; see ruling "

@@ -35,6 +35,19 @@ _CONTEXT_OVERFLOW_MARKERS = (
     "maximum context length",
     "context_length_exceeded",
 )
+# HTTP statuses and wording of a provider rejecting a request field (#119).
+_CLIENT_REJECTION_STATUSES = {400, 422}
+_TOOL_CHOICE_REJECTION_MARKERS = (
+    "error code: 400",
+    "error code: 422",
+    "not supported",
+    "unsupported",
+    "does not support",
+    "not allowed",
+    "invalid",
+    "unrecognized",
+    "unknown parameter",
+)
 # FastMCP's wording when pydantic rejects the arguments of a tool call.
 _ARGUMENT_VALIDATION_ERROR = re.compile(r"validation errors? for \w+Arguments\b")
 # Sample failure kinds and the aggregate metric that counts each of them.
@@ -160,10 +173,17 @@ def _is_context_overflow(exc: Exception) -> bool:
 def _is_tool_choice_rejection(exc: Exception) -> bool:
     """True for provider errors rejecting the ``tool_choice`` request field.
 
-    A context overflow message can echo request fields, so it never counts as
-    a ``tool_choice`` rejection.
+    The field name alone is not enough: other errors (a server error, a
+    context overflow) can echo request fields. The error must also be a
+    client-side rejection, by HTTP status (400/422) or by its wording.
     """
-    return "tool_choice" in str(exc).lower() and not _is_context_overflow(exc)
+    message = str(exc).lower()
+    if "tool_choice" not in message or _is_context_overflow(exc):
+        return False
+    status = getattr(exc, "status_code", None)
+    return status in _CLIENT_REJECTION_STATUSES or any(
+        marker in message for marker in _TOOL_CHOICE_REJECTION_MARKERS
+    )
 
 
 def _classify_failure(exc: Exception) -> str:
