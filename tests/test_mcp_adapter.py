@@ -437,6 +437,155 @@ def test_aggregate_counts_agent_failures_separately():
     assert metrics["transport_failure_count"] == 0
 
 
+_LOOKUP_SCHEMA = {
+    "type": "object",
+    "properties": {"source_id": {"type": "string"}},
+    "required": ["source_id"],
+}
+# Verbatim error text the FastMCP corpus server returned in the #116 rerun.
+_FASTMCP_ARGUMENT_ERROR = (
+    "Error executing tool lookup: 1 validation error for lookupArguments\n"
+    "source_id\n  Field required [type=missing, input_value={}, input_type=dict]"
+)
+
+
+def test_agentic_returns_tool_argument_errors_to_the_model():
+    adapter, runner = _agentic_adapter(
+        FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True),
+        _evidence("Alpha uses hydrogen."),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("lookup", "1")]),
+            AIMessage(content="", tool_calls=[_call("lookup", "2", source_id="a")]),
+            AIMessage(content="Hydrogen"),
+        ],
+        schemas={"lookup": _LOOKUP_SCHEMA},
+    )
+
+    output = adapter.answer({"question": "What powers Alpha?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    error_message = adapter.llm.calls[1]["messages"][-1]
+    assert error_message.tool_call_id == "1"
+    assert "source_id" in error_message.content
+    assert "Field required" in error_message.content
+    assert output.answer == "Hydrogen"
+    assert output.answer_valid is True
+    assert output.contexts == ["Alpha uses hydrogen."]
+    assert len(runner.calls) == 2
+    assert "failure_kind" not in output.diagnostics
+    assert output.diagnostics["tool_argument_error_count"] == 1
+    assert metrics["tool_argument_error_count"] == 1
+    assert metrics["tool_error_count"] == 0
+    assert metrics["failure_count"] == 0
+
+
+def test_agentic_recognises_server_side_argument_validation_errors():
+    # The server rejects the arguments although no input schema was published.
+    adapter, _ = _agentic_adapter(
+        FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True),
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("lookup", "1")]),
+            AIMessage(content="", tool_calls=[_call("lookup", "2", source_id="a")]),
+            AIMessage(content="42"),
+        ],
+    )
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert output.answer == "42"
+    assert output.diagnostics["tool_argument_error_count"] == 1
+
+
+def test_agentic_server_tool_errors_still_fail_the_question():
+    adapter, _ = _agentic_adapter(
+        FakeToolResult(texts=["index unavailable"], is_error=True),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+        ],
+    )
+
+    output = adapter.answer({"question": "What?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    assert output.answer_valid is False
+    assert output.diagnostics["failure_kind"] == "tool_error"
+    assert "index unavailable" in output.diagnostics["error"]
+    assert output.diagnostics["tool_argument_error_count"] == 0
+    assert metrics["tool_error_count"] == 1
+    assert metrics["tool_argument_error_count"] == 0
+
+
+def test_agentic_server_error_fails_even_when_arguments_violate_the_schema():
+    # Schema-invalid arguments do not prove they caused this server failure.
+    adapter, _ = _agentic_adapter(
+        FakeToolResult(texts=["index unavailable"], is_error=True),
+        model_responses=[AIMessage(content="", tool_calls=[_call("lookup", "1")])],
+        schemas={"lookup": _LOOKUP_SCHEMA},
+    )
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert output.diagnostics["failure_kind"] == "tool_error"
+    assert output.diagnostics["tool_argument_error_count"] == 0
+
+
+def test_agentic_argument_errors_reach_the_model_after_the_result_budget_is_spent():
+    adapter, _ = _agentic_adapter(
+        _evidence("x" * 50),
+        FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            AIMessage(content="", tool_calls=[_call("lookup", "2")]),
+            AIMessage(content="42"),
+        ],
+    )
+    adapter.tool_result_char_budget = 10
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    error_message = adapter.llm.calls[2]["messages"][-1]
+    assert "source_id" in error_message.content
+    assert "Field required" in error_message.content
+    assert output.diagnostics["tool_result_truncated_count"] == 1
+
+
+def test_agentic_argument_error_retries_are_bounded_by_the_round_budget():
+    adapter, _ = _agentic_adapter(
+        FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True),
+        FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("lookup", "1")]),
+            AIMessage(content="", tool_calls=[_call("lookup", "2")]),
+            AIMessage(content="I could not look it up."),
+        ],
+        schemas={"lookup": _LOOKUP_SCHEMA},
+    )
+    adapter.max_agent_rounds = 2
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert output.answer == "I could not look it up."
+    assert output.diagnostics["forced_final_answer"] is True
+    assert output.diagnostics["tool_argument_error_count"] == 2
+    assert output.contexts == []
+
+
+def test_fixed_mode_argument_errors_still_fail_the_question():
+    adapter, _ = _adapter(
+        FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True)
+    )
+    adapter.prepare(Config(), [])
+
+    output = adapter.answer({"question": "What?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    assert output.answer_valid is False
+    assert output.diagnostics["failure_kind"] == "tool_error"
+    assert "tool_argument_error_count" not in output.diagnostics
+    assert metrics["tool_error_count"] == 1
+
+
 def test_schema_invalid_arguments_are_recorded_but_still_sent():
     search_schema = {
         "type": "object",
