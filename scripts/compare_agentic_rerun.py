@@ -29,15 +29,27 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analyze_prompt_block import SAMPLES_SUFFIX  # noqa: E402
+from analyze_prompt_block import SAMPLES_SUFFIX, _mean, _score  # noqa: E402
+
+from benchmark.answer_match import ground_truth_insufficient  # noqa: E402
 
 RESCORE_FILE = "ragas_rescore_v2.json"
+# Long declines the refusal classifier misses (it only counts declines of 30
+# words or less). A rough count until #125 settles the refusal definition.
+PROSE_DECLINE = re.compile(
+    r"does not (contain|provide|mention|specify|include)|insufficient information"
+    r"|cannot (be )?(determine|answer)|no (information|evidence)"
+    r"|not (enough|sufficient) information|unable to",
+    re.IGNORECASE,
+)
 
 
 def _load_samples(path: Path) -> list[dict]:
@@ -71,3 +83,37 @@ def load_rescored_cell(run_dir: Path, config_suffix: str) -> list[dict]:
     if missing:
         raise ValueError(f"{len(missing)} samples have no rescore entry, e.g. {missing[:3]}")
     return [dict(s, ragas_scores=scores[s["question"]]) for s in samples]
+
+
+def _ragas_means(samples: list[dict]) -> dict:
+    row: dict = {"n": len(samples)}
+    for metric in ("faithfulness", "answer_correctness"):
+        row[metric] = _mean([v for v in (_score(s, metric) for s in samples) if v is not None])
+    return row
+
+
+def summarise_agentic(samples: list[dict]) -> dict:
+    """Adapter diagnostics of an agentic cell and RAGAS means for forced vs other answers."""
+    diagnostics = [s.get("adapter_diagnostics") or {} for s in samples]
+    answers = [(s.get("answer") or "").strip() for s in samples]
+    forced = [bool(d.get("forced_final_answer")) for d in diagnostics]
+    declines = [bool(PROSE_DECLINE.search(a)) for a in answers]
+    insufficient = [ground_truth_insufficient(s) for s in samples]
+    return {
+        "n": len(samples),
+        "empty": sum(not a for a in answers),
+        "failure_kinds": dict(Counter(d["failure_kind"] for d in diagnostics
+                                      if d.get("failure_kind"))),
+        "forced_final_answers": sum(forced),
+        "budget_truncated": sum((d.get("tool_result_truncated_count") or 0) > 0
+                                for d in diagnostics),
+        "mean_tool_calls": _mean([float(len(d.get("tool_calls") or [])) for d in diagnostics]),
+        "prose_declines": {
+            "all": sum(declines),
+            "on_insufficient": sum(d and i for d, i in zip(declines, insufficient)),
+            "n_insufficient": sum(insufficient),
+        },
+        "forced": _ragas_means([s for s, f, a in zip(samples, forced, answers) if f and a]),
+        "not_forced": _ragas_means([s for s, f, a in zip(samples, forced, answers)
+                                    if not f and a]),
+    }
