@@ -15,14 +15,22 @@ wave-doc updates and the closing of #117 follow in a later session.
 - **Sample manifest** `experiments/transfer/multihop-mcp/b-agentic-117.yaml`:
   the agentic cell of `b-agentic.yaml` with the #109 fix,
   `mcp_agent_tool_result_char_budget: 240000`, `dataset.sample_size: 100`,
-  RAGAS faithfulness + answer_correctness, critic
-  `openai:deepseek-v4-flash`. Otherwise as wave 4: `mcp_max_agent_rounds: 4`,
-  top_k 30, `chunk_size: 512`, `chunk_overlap: 64`, concise template.
+  `mcp_execution_mode: [agentic]`, `ragas_enabled: true` with
+  `ragas_metrics: [faithfulness, answer_correctness]` (wave 4 ran with
+  `ragas_enabled: false` and listed `context_recall` for the later rescore;
+  the rerun scores in-run like block e, and the wave-4 b rescore reports
+  only these two metrics),
+  `eval_critic_llm: openai:deepseek-v4-flash`. Otherwise as wave 4:
+  `mcp_max_agent_rounds: 4`, `retrieval_top_k: 30`, `chunk_size: 512`,
+  `chunk_overlap: 64`, `prompt_template: concise`.
 - **Rerun manifest** `experiments/transfer/multihop-mcp/b-agentic-1000.yaml`:
   the sample manifest with `dataset.sample_size: 1000` and experiment name
   `blueprint-multihop-mcp-b-agentic-1000`. Same dataset section as
   `b-agentic.yaml`, so the same 1000 questions as wave 4 (`worker plan`
   reports 1000 questions).
+- `b-agentic.yaml` itself is unchanged: it records how wave 4 ran (fixed +
+  broken agentic cell). As for block e (#116), the budget lives in the new
+  rerun manifests, which are the block's agentic manifests from now on.
 - Tests `test_multihop_block_b_agentic_budget_sample_manifest_uses_budget_on_100_questions`
   and `test_multihop_block_b_agentic_rerun_manifest_uses_budget_on_1000_questions`
   in `tests/test_experiment_manifests.py` pin these settings.
@@ -133,13 +141,12 @@ adapter or the runner.
 - `worker plan` on `b-agentic-1000.yaml`: 1000 questions.
 
 ## Follow-ups
-- **Run the 1000-question rerun** (#117, open):
-  `tmp/block-b-agentic-1000-20261219.sh` on the Spark, run dir
-  `results/Enterprise-RAG/transfer-multihop-mcp-b-agentic-1000-r1`, about
-  8 h. A start on 2026-12-19 was stopped by hand after about 75 seconds;
-  the run dir holds its checkpoint. Resuming it with `--run-dir` is safe
-  as long as the adapter code is unchanged (this session only added a
-  script); after an adapter change (#119, #124) start a fresh run dir.
+- **Run the 1000-question rerun** (#117, open), about 8 h on the Spark:
+  `python -m benchmark.worker run experiments/transfer/multihop-mcp/b-agentic-1000.yaml --keep-going --run-dir results/Enterprise-RAG/transfer-multihop-mcp-b-agentic-1000-r2`.
+  A start on 2026-12-19 (run dir `...-b-agentic-1000-r1`) was stopped by
+  hand after about 75 seconds; leave that dir as it is and use a fresh
+  one, so the run does not depend on which adapter code the stopped start
+  used (#119 and #124 change the adapter).
 - Then: `scripts/compare_agentic_rerun.py` on the rerun, every empty answer
   with its `failure_kind`, mark the wave-4 b agentic numbers superseded in
   `doc/changes/2026-12-05-multihop-mcp-blocks.md` (wave-4 table, rescore

@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analyze_prompt_block import (  # noqa: E402
+    METRICS,
     SAMPLES_SUFFIX,
     _mean,
     _score,
@@ -93,7 +94,7 @@ def load_rescored_cell(run_dir: Path, config_suffix: str) -> list[dict]:
 
 def _ragas_means(samples: list[dict]) -> dict:
     row: dict = {"n": len(samples)}
-    for metric in ("faithfulness", "answer_correctness"):
+    for metric in METRICS:
         row[metric] = _mean([v for v in (_score(s, metric) for s in samples) if v is not None])
     return row
 
