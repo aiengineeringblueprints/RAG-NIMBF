@@ -1859,6 +1859,14 @@ class TestAgenticMcpBehaviourVersion:
         assert cfg.name.startswith(f"{_KEY_PREFIX}_mcp_managed-")
         assert cfg.name != self.PRE_109_AGENTIC_KEY
 
+    # Behaviour version 2 key; #124 returns tool argument errors to the model.
+    PRE_124_AGENTIC_KEY = f"{_KEY_PREFIX}_mcp_managed-cb5940a553"
+
+    def test_agentic_key_differs_from_pre_124_key(self):
+        cfg = _make_config(**_MCP_BASE, mcp_execution_mode="agentic")
+
+        assert cfg.name != self.PRE_124_AGENTIC_KEY
+
     @pytest.mark.parametrize(
         ("overrides", "expected"),
         [

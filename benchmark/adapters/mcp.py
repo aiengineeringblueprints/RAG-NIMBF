@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -34,6 +35,8 @@ _CONTEXT_OVERFLOW_MARKERS = (
     "maximum context length",
     "context_length_exceeded",
 )
+# FastMCP's wording when pydantic rejects the arguments of a tool call.
+_ARGUMENT_VALIDATION_ERROR = re.compile(r"validation errors? for \w+Arguments\b")
 # Sample failure kinds and the aggregate metric that counts each of them.
 _FAILURE_KIND_METRICS = {
     "transport": "transport_failure_count",
@@ -218,6 +221,18 @@ def _result_payload(result: Any, field_path: str | None) -> Any:
 
 def _tool_is_error(result: Any) -> bool:
     return bool(getattr(result, "isError", False) or getattr(result, "is_error", False))
+
+
+def _is_argument_error(error_text: str, provenance: dict[str, Any]) -> bool:
+    """True when an error tool result was caused by the caller's arguments.
+
+    Either the arguments failed the tool's published input schema, or the
+    server says so: FastMCP reports pydantic argument validation as
+    ``N validation error(s) for <tool>Arguments`` (#124).
+    """
+    return bool(provenance.get("schema_errors")) or bool(
+        _ARGUMENT_VALIDATION_ERROR.search(error_text)
+    )
 
 
 def _redact_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -772,6 +787,7 @@ class McpRagAdapter:
         diagnostics["model_calls"] = 0
         diagnostics["tool_schema_chars"] = 0
         diagnostics["tool_result_truncated_count"] = 0
+        diagnostics["tool_argument_error_count"] = 0
         budget_left = self.tool_result_char_budget
         model = self.llm.bind_tools(schemas)
         messages: list[Any] = [
@@ -841,20 +857,28 @@ class McpRagAdapter:
                 diagnostics["tool_calls"].append(provenance)
                 diagnostics["retry_count"] += provenance["attempts"] - 1
                 if _tool_is_error(result):
-                    diagnostics["failure_kind"] = "tool_error"
-                    raise RuntimeError(self._tool_error_message(name, result))
-                raw = _serialize_result(result)
-                raw_results.append(raw)
-                payload = _result_payload(result, self.result_field)
-                call_contexts = _as_texts(payload)
-                offset = len(contexts)
-                contexts.extend(call_contexts)
-                for item in _as_metadata(
-                    payload, len(call_contexts), name, self.transport
-                ):
-                    item["rank"] = offset + int(item["rank"])
-                    metadata.append(item)
-                content = _tool_message_content(result)
+                    error_message = self._tool_error_message(name, result)
+                    if not _is_argument_error(error_message, provenance):
+                        diagnostics["failure_kind"] = "tool_error"
+                        raise RuntimeError(error_message)
+                    # The model's arguments were rejected: hand the error back
+                    # as the tool result so it can correct the call, as a real
+                    # agent host does. The round budget bounds the retries (#124).
+                    diagnostics["tool_argument_error_count"] += 1
+                    content = error_message
+                else:
+                    raw = _serialize_result(result)
+                    raw_results.append(raw)
+                    payload = _result_payload(result, self.result_field)
+                    call_contexts = _as_texts(payload)
+                    offset = len(contexts)
+                    contexts.extend(call_contexts)
+                    for item in _as_metadata(
+                        payload, len(call_contexts), name, self.transport
+                    ):
+                        item["rank"] = offset + int(item["rank"])
+                        metadata.append(item)
+                    content = _tool_message_content(result)
                 if self.tool_result_char_budget > 0:
                     if len(content) > budget_left:
                         diagnostics["tool_result_truncated_count"] += 1
@@ -1042,6 +1066,11 @@ def _aggregate_mcp_metrics(
     schema_chars = [
         int(item["tool_schema_chars"]) for item in active if "tool_schema_chars" in item
     ]
+    argument_errors = [
+        int(item["tool_argument_error_count"])
+        for item in active
+        if "tool_argument_error_count" in item
+    ]
     return {
         "sample_count": len(active),
         "successful_samples": len(active) - failures,
@@ -1071,6 +1100,12 @@ def _aggregate_mcp_metrics(
             sum(agent_rounds) / len(agent_rounds) if agent_rounds else None
         ),
         "agent_rounds_max": max(agent_rounds) if agent_rounds else None,
+        # Agentic calls whose arguments the tool rejected; the error went back
+        # to the model instead of failing the question (#124). None in fixed
+        # mode, where such an error still fails the question as tool_error.
+        "tool_argument_error_count": (
+            sum(argument_errors) if argument_errors else None
+        ),
         "schema_invalid_call_count": schema_invalid_calls,
         "schema_invalid_call_rate": (
             schema_invalid_calls / total_calls if total_calls else None

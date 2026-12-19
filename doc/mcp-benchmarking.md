@@ -237,7 +237,8 @@ them under `adapter_metrics`, including the per-tool dictionary.
 | `sample_count`, `successful_samples` | Questions run / answered without error or empty response. |
 | `failure_count`, `failure_rate` | Questions with an error or an empty response. |
 | `transport_failure_count` | Connection broke or timed out on every retry. Server availability problem. |
-| `tool_error_count` | The server answered with `isError` (it rejected the call). |
+| `tool_error_count` | The server answered with `isError` (it rejected the call). In agentic mode only errors not caused by the model's arguments end up here; argument errors go back to the model (see `tool_argument_error_count`). |
+| `tool_argument_error_count` | Agentic tool calls the tool rejected because of the model's arguments (failed the published input schema, or the server reported `validation error for <tool>Arguments`). The error text goes back to the model as the tool result so it can fix the call; the round budget limits retries. Not a failure. `None` in fixed mode, where such an error still fails the question as `tool_error`. |
 | `agent_failure_count` | The agent called a non-allowed tool, sent non-object arguments, ran out of rounds and gave no final answer even with tools disabled, or returned an empty final answer. Model problem. |
 | `context_overflow_count` | The provider rejected a model call because the prompt exceeded the context window (agentic: too many or too large tool results). Budget problem: set `mcp_agent_tool_result_char_budget`, or lower `retrieval_top_k`, rounds, or the retrieval unit size. |
 | `other_failure_count` | Anything else, e.g. the generator call failed. |
@@ -291,7 +292,8 @@ material for the aggregates and for debugging:
 - `cold_start`, `connection_seconds`, `total_seconds`, `generation_seconds`,
   `retry_count`.
 - Agentic only: `agent_rounds`, `model_calls`, `tool_schema_chars`,
-  `forced_final_answer`, `tool_result_truncated_count`. The model sees each
+  `forced_final_answer`, `tool_result_truncated_count`,
+  `tool_argument_error_count`. The model sees each
   tool result's payload once (`structuredContent` as JSON, else the text
   content); the full result is kept in `raw_response`.
 
@@ -337,7 +339,8 @@ experiments, and say so in the experiment name.
 1. `avg_contexts_per_question` and `avg_context_chars_per_question` are close
    between systems.
 2. `failure_rate` is low; if not, `failure_kind` tells you whose fault it is
-   (`transport` = server/network, `tool_error` = server rejected the call,
+   (`transport` = server/network, `tool_error` = server rejected the call
+   for a reason other than the agent's arguments,
    `agent` = model, `context_overflow` = tool results exceed the model's
    context window).
 3. Agentic: `schema_invalid_call_rate` and `duplicate_tool_call_rate` near 0;
@@ -363,9 +366,10 @@ in the manifest (the shipped ones do) or remove them from `.env`.
   through it and cut many answers to number fragments such as `-034`.
 - **Resuming agentic runs across adapter changes**: agentic MCP configs carry
   a behaviour version (`MCP_AGENTIC_BEHAVIOUR_VERSION` in `config.py`) in the
-  `_managed-<hash>` part of their run key. Since #109 it is `2`, so resuming a
-  pre-#109 agentic run directory with `--run-dir` starts a new config key with
-  fresh samples; the old key stays in `progress.json` as an unfinished entry.
+  `_managed-<hash>` part of their run key. It was `2` since #109 and is `3`
+  since #124, so resuming an older agentic run directory with `--run-dir`
+  starts a new config key with fresh samples; the old key stays in
+  `progress.json` as an unfinished entry.
   Fixed-mode MCP, HTTP and internal configs keep their keys. Bump the version
   whenever an adapter change makes agentic samples incomparable.
 - **Span metrics in agentic runs** are averaged over questions that have

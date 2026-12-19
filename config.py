@@ -102,8 +102,9 @@ def _parse_int_list(value: str, env_var_name: str) -> list[int]:
 
 
 # Behaviour version of the agentic MCP adapter; part of the run key of agentic
-# MCP configs. 2 = since #109 (no version in the key before).
-MCP_AGENTIC_BEHAVIOUR_VERSION = 2
+# MCP configs. 2 = since #109 (no version in the key before); 3 = since #124
+# (tool argument errors go back to the model instead of failing the question).
+MCP_AGENTIC_BEHAVIOUR_VERSION = 3
 
 
 @dataclass(frozen=True)
