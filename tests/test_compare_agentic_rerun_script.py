@@ -65,3 +65,49 @@ def test_load_rescored_cell_rejects_samples_missing_from_the_rescore(script, tmp
 
     with pytest.raises(ValueError, match="When\\?"):
         script.load_rescored_cell(tmp_path, "fixed1")
+
+
+def _agentic(sid, answer, *, failure_kind=None, forced=False, truncated=0, calls=2,
+             faith=None, ac=None, ground_truth="Bob"):
+    diagnostics = {"execution_mode": "agentic", "tool_calls": [{"tool": "search"}] * calls,
+                   "forced_final_answer": forced, "tool_result_truncated_count": truncated}
+    if failure_kind:
+        diagnostics["failure_kind"] = failure_kind
+    return {"sample_id": sid, "question": f"q {sid}", "answer": answer,
+            "ground_truth": ground_truth, "adapter_diagnostics": diagnostics,
+            "ragas_scores": {"faithfulness": faith, "answer_correctness": ac}}
+
+
+def test_summarise_agentic_counts_failures_forced_answers_and_budget_hits(script):
+    samples = [
+        _agentic("a", "Bob won the race.", faith=1.0, ac=0.8, calls=1),
+        _agentic("b", "Alice, after a long search.", forced=True, truncated=2, calls=4,
+                 faith=0.5, ac=0.2),
+        _agentic("c", "", failure_kind="tool_error", calls=3),
+        _agentic("d", "Probably Carol.", forced=True, calls=4, faith=0.7, ac=None),
+    ]
+
+    summary = script.summarise_agentic(samples)
+
+    assert summary["n"] == 4
+    assert summary["empty"] == 1
+    assert summary["failure_kinds"] == {"tool_error": 1}
+    assert summary["forced_final_answers"] == 2
+    assert summary["budget_truncated"] == 1
+    assert summary["mean_tool_calls"] == 3.0
+    assert summary["forced"] == {"n": 2, "faithfulness": 0.6, "answer_correctness": 0.2}
+    assert summary["not_forced"] == {"n": 1, "faithfulness": 1.0, "answer_correctness": 0.8}
+
+
+def test_summarise_agentic_counts_long_prose_declines(script):
+    decline = ("The provided documents do not contain any information about who won the "
+               "race, so the question cannot be answered from the search results.")
+    samples = [
+        _agentic("a", decline, ground_truth="Insufficient information."),
+        _agentic("b", decline),
+        _agentic("c", "Bob won the race according to the article."),
+    ]
+
+    summary = script.summarise_agentic(samples)
+
+    assert summary["prose_declines"] == {"all": 2, "on_insufficient": 1, "n_insufficient": 1}
