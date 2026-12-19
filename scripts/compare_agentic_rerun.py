@@ -37,7 +37,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analyze_prompt_block import SAMPLES_SUFFIX, _mean, _score  # noqa: E402
+from analyze_prompt_block import (  # noqa: E402
+    SAMPLES_SUFFIX,
+    _mean,
+    _score,
+    pairwise_deltas,
+    summarise_cell,
+)
 
 from benchmark.answer_match import ground_truth_insufficient  # noqa: E402
 
@@ -117,3 +123,39 @@ def summarise_agentic(samples: list[dict]) -> dict:
         "not_forced": _ragas_means([s for s, f, a in zip(samples, forced, answers)
                                     if not f and a]),
     }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("rerun_dir", type=Path, help="run dir of the agentic rerun (one config)")
+    parser.add_argument("--baseline-run", type=Path, required=True,
+                        help="older run dir with ragas_rescore_v2.json")
+    parser.add_argument("--baseline-config", required=True,
+                        help="config key suffix of the baseline cell in --baseline-run")
+    parser.add_argument("--out", type=Path, help="write the JSON result here")
+    args = parser.parse_args()
+
+    rerun = load_cell(args.rerun_dir)
+    ids = {s["sample_id"] for s in rerun}
+    baseline = [s for s in load_rescored_cell(args.baseline_run, args.baseline_config)
+                if s["sample_id"] in ids]
+    if len(baseline) != len(rerun):
+        print(f"warning: {len(rerun) - len(baseline)} rerun questions are not in the baseline",
+              file=sys.stderr)
+    cells = {"baseline": baseline, "agentic rerun": rerun}
+    result = {
+        "rerun_dir": str(args.rerun_dir),
+        "baseline": f"{args.baseline_run} *{args.baseline_config}",
+        "cells": {name: summarise_cell(samples) for name, samples in cells.items()},
+        "deltas": pairwise_deltas(cells),
+        "agentic": summarise_agentic(rerun),
+    }
+    text = json.dumps(result, indent=2)
+    if args.out:
+        args.out.write_text(text + "\n")
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
