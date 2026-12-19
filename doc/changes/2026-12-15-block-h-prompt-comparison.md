@@ -94,5 +94,8 @@ same behaviour.
 ## Follow-ups
 - The refusal classifier misses long-form declines (Detailed declines most
   "Insufficient information" questions in > 30 words); refusal counts of
-  long-answer templates are a lower bound.
+  long-answer templates are a lower bound. Done in #125: Detailed now has 111
+  refusals (103 correct / 8 unnecessary); tables updated in
+  `doc/changes/2026-12-05-multihop-mcp-blocks.md`, details in
+  `doc/changes/2026-12-19-long-prose-declines.md`.
 - Write-up with the reporting rule (#112).

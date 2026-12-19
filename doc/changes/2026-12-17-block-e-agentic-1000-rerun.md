@@ -81,8 +81,12 @@ Bootstrap with 10,000 resamples, seed 0, 95 % CI, agentic minus fixed:
 | Faithfulness | +0.228 | [+0.201, +0.255] | 820 |
 | Answer correctness | −0.077 | [−0.099, −0.056] | 956 |
 | Answer correctness, answerable | −0.094 | [−0.117, −0.072] | 847 |
-| Refusal rate | −0.399 | [−0.430, −0.368] | 1000 |
-| Unnecessary refusal rate | −0.320 | [−0.352, −0.290] | 883 |
+| Refusal rate | −0.374 | [−0.404, −0.344] | 1000 |
+| Unnecessary refusal rate | −0.316 | [−0.347, −0.285] | 883 |
+
+Refusal rows recomputed on 2026-12-19 with long prose declines counted as
+refusals (#125; before: −0.399 [−0.430, −0.368] and −0.320 [−0.352,
+−0.290], with 0 agentic refusals).
 
 ### Findings
 1. **The fix works at full scale.** 2 empty answers out of 1000 (target
@@ -93,7 +97,8 @@ Bootstrap with 10,000 resamples, seed 0, 95 % CI, agentic minus fixed:
    documents (hit@1 0.650 vs 0.669, hit@10 0.974 vs 0.993). It is clearly
    better than the hybrid block f (hit@1 0.584).
 3. **Agentic answers like the Detailed template**, even with the concise
-   template: median answer 165 words, no short refusals. Like h Detailed
+   template: median answer 165 words, no short refusals, 26 long prose
+   declines (#125). Like h Detailed
    (faithfulness 0.886, answer correctness 0.514) it trades answer
    correctness for faithfulness, though its faithfulness (0.822) stays
    below h Detailed. Against e fixed Concise, faithfulness is higher
@@ -101,7 +106,12 @@ Bootstrap with 10,000 resamples, seed 0, 95 % CI, agentic minus fixed:
 4. **The refusal counter misses prose declines.** The refusal classifier
    only counts declines of 30 words or less, so it reports 0. A regex finds
    63 long declines ("the documents do not contain ..."), 28 of them on the
-   117 insufficient-information questions.
+   117 insufficient-information questions. *Update 2026-12-19 (#125):* the
+   regex overcounts (it also matches answers that only note a missing
+   detail). The classifier now counts long answers that open with a decline
+   and do not answer anyway: 26 refusals, 21 correct and 5 unnecessary
+   (answered-only faithfulness 0.827, AC 0.538). See
+   `doc/changes/2026-12-19-long-prose-declines.md`.
 5. **Forced final answers are worse.** Faithfulness is 0.713 and answer
    correctness 0.492 for the 391 forced answers, against 0.895 and 0.560 for
    the rest. A third round might help but costs more tokens.
@@ -123,7 +133,8 @@ the #116 rerun row, not the wave-3 row.
 
 ## Follow-ups
 - b and f agentic reruns (#117, #118).
-- Count long prose declines as refusals, or report them separately (#125).
+- ~~Count long prose declines as refusals, or report them separately (#125).~~
+  Done: counted as refusals (`doc/changes/2026-12-19-long-prose-declines.md`).
 - `lookup` tool errors when the agent leaves out `source_id`: return a
   tool error message to the agent instead of failing the question (#124).
 - Try `mcp_agent_max_rounds: 3` to cut forced answers (391) (#126).

@@ -300,6 +300,116 @@ def test_classify_answer_short_refusal_long_caveat_and_empty():
     assert classify_answer(None) == "empty"
 
 
+# Long prose declines of the #116 e agentic rerun
+# (transfer-multihop-mcp-e-agentic-1000-r1), all on "Insufficient information"
+# questions. The agent declines in prose instead of a short refusal (#125).
+LONG_DECLINE_I_CANNOT = (  # sample 739b3bb2abdc0d46
+    "Based on the available evidence, I cannot identify the specific character. The search "
+    "results returned do not contain any articles from \"TheSpAndroid\" (a mobile gaming news "
+    "site), nor do they describe a character introduced as a new addition to a popular mobile "
+    "game who has a unique ability to control time. The retrieved passages cover unrelated "
+    "topics such as Kentucky sports betting, the 2023 video game industry "
+    "(acquisitions/layoffs), Mary Jane in *Marvel's Spider-Man 2*, PC gaming controllers, and "
+    "*Diablo 4* builds.\n\nTherefore, I do not have enough evidence from the provided tool "
+    "results to answer which character this refers to."
+)
+LONG_DECLINE_CORPUS = (  # sample 0b43c48e981fa26c
+    "The provided corpus does not contain any New York Times or Washington Post articles about "
+    "a mayor of \u201cMain Street,\u201d nor any named mayor who initiated new economic-development "
+    "policies and supported small businesses. The retrieved passages cover unrelated topics "
+    "(UK climate-tech policy, Philippine development plans, Israel\u2019s war economy, "
+    "Australian/US markets, tech layoffs, Gaza\u2019s blockade, an AI executive order, and a "
+    "Google-named restaurant).\n\nBecause the premise references articles and a person that "
+    "are not present in the available evidence, I cannot identify a mayor or their first "
+    "initial.\n\n**Answer: The question cannot be answered from the available "
+    "evidence; no such mayor is mentioned in the provided documents.**"
+)
+LONG_DECLINE_NO_MENTION = (  # sample b65af85462ea141a
+    "Based on the provided tool results, there is no information about a Border Patrol chief "
+    "who implemented a controversial policy leading to an increase in arrests, as reported by "
+    "The New York Times, and was also mentioned in a Washington Post article for efforts to "
+    "strengthen border security. The retrieved documents discuss unrelated topics such as "
+    "Thanksgiving, Israel's defense technology, the Epoch Times, NFL games, central banking, "
+    "OpenAI, Google antitrust, and other subjects.\n\nTherefore, I cannot answer the question "
+    "using the available evidence."
+)
+
+
+def test_classify_answer_counts_long_prose_declines_as_refusals():
+    assert classify_answer(LONG_DECLINE_I_CANNOT) == "refusal"
+    assert classify_answer(LONG_DECLINE_CORPUS) == "refusal"
+    assert classify_answer(LONG_DECLINE_NO_MENTION) == "refusal"
+
+
+# Long answers of the same run that mention missing details but still answer.
+DECLINE_THEN_GENERAL_KNOWLEDGE = (  # sample d5b86ce69c0cc690
+    "I don't have the specific BBC article or Guardian piece in the tool results above. The "
+    "searches returned unrelated articles (Travis Kelce/Taylor Swift, Craig Morgan, EVs, "
+    "parenting, etc.) rather than the actual articles about Craig Revel Horwood's charity event "
+    "and his Strictly Come Dancing samba critique.\n\nBased on the well-known events this "
+    "question references:\n- The BBC article about Horwood's charity event (the \"Dancing for a "
+    "Cause\" / Strictly Come Dancing charity event) where he praised a contestant's "
+    "improvement.\n- The Guardian piece about his harsh critique of a contestant's samba on "
+    "Strictly Come Dancing.\n\nThe contestant who fits both \u2014 praised by Horwood for "
+    "improvement at the charity event and receiving a notably harsh critique for their samba "
+    "on Strictly \u2014 is **Lottie** (Lottie Welch). Her first name's initial is **L**.\n\n"
+    "**Answer: L**"
+)
+LIMITATION_THEN_ANSWER = (  # sample 44dd0a53531c0efc, first paragraph of a 350-word answer
+    "Based on the evidence available, I can address the comparison, though I should note a "
+    "limitation: the corpus does not contain a TechCrunch article dated specifically October 7, "
+    "2023. The closest TechCrunch piece is from October 1, 2023 (\"SBF's trial starts soon, but "
+    "how did he \u2014 and FTX \u2014 get here?\"). I'll compare the The Verge article from "
+    "September 28, 2023 with the available TechCrunch reporting."
+)
+VERDICT_THEN_MISSING_SOURCE = (  # sample e291e817bf382b1f
+    "No. The corpus does not contain any TechCrunch articles published on October 2, 2023, or "
+    "October 7, 2023, so I cannot compare the portrayal of Sam Bankman-Fried's legal situation "
+    "between those two specific dates.\n\nThe only TechCrunch article in the available results "
+    "is \"SBF's trial starts soon, but how did he \u2014 and FTX \u2014 get here?\" by Jacquelyn "
+    "Melinek, published on October 1, 2023. The other articles covering the trial period "
+    "(October 4\u201312, 2023) are from CNBC, Fortune, and The Verge, not TechCrunch.\n\n"
+    "Therefore, based on the evidence available, I cannot confirm that the portrayal remained "
+    "consistent between an October 2 and an October 7 TechCrunch report, because those two "
+    "TechCrunch reports are not present in the corpus."
+)
+
+
+def test_classify_answer_keeps_long_answers_that_note_missing_details_as_answered():
+    assert classify_answer(DECLINE_THEN_GENERAL_KNOWLEDGE) == "answered"
+    assert classify_answer(LIMITATION_THEN_ANSWER) == "answered"
+    assert classify_answer(VERDICT_THEN_MISSING_SOURCE) == "answered"
+    partial = ("The context does not mention the exact release date, but the report says the "
+               "driver shipped with version 10.1 of the toolkit and replaced the older 9.7 "
+               "release for all supported Linux distributions in the same quarter.")
+    assert classify_answer(partial) == "answered"
+
+
+# Long answers of the block h Detailed cell (transfer-multihop-mcp-h-prompt-1000-r1,
+# fixed retrieval) whose opening reads like a decline but which still answer.
+DECLINE_THEN_HOWEVER = (  # sample 1da1182f8db360f3
+    "The provided context does not contain any articles from \"The Age.\" Therefore, it is "
+    "impossible to verify the claim regarding an article from that source. However, the "
+    "articles from \"The Independent - Life and Style\" do suggest that Taylor Swift is open "
+    "about her relationship with Travis Kelce. In these articles, Swift explicitly states that "
+    "she is not trying to hide the relationship, describing it as public and noting that she "
+    "and Kelce are \"proud of each other.\" She also details how they began dating and confirms "
+    "that she was already in a relationship with him when she first attended his game."
+)
+NO_EVIDENCE_THAT = (  # sample 554adb3d2287ca44, first paragraph of a 158-word answer
+    "Based on the provided context, there is no evidence that HP\u2019s price-matching policy was "
+    "inconsistent. The Verge\u2019s article describes a consistent policy where HP matches prices "
+    "for new comparable PCs and identical HP products from nationally recognized online "
+    "retailers, provided the request is made at the time of purchase or during the return "
+    "period for branded HP products."
+)
+
+
+def test_classify_answer_keeps_a_negative_verdict_or_a_later_partial_answer_as_answered():
+    assert classify_answer(DECLINE_THEN_HOWEVER) == "answered"
+    assert classify_answer(NO_EVIDENCE_THAT) == "answered"
+
+
 def test_ground_truth_insufficient_matches_multihop_wording():
     assert ground_truth_insufficient({"ground_truth": "Insufficient information."})
     assert not ground_truth_insufficient({"ground_truth": "Paris"})
