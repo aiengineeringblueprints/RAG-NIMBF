@@ -13,14 +13,17 @@ and server errors still fail the question (#124).
 ## Changes
 
 ### `benchmark/adapters/mcp.py`
-- New `_is_argument_error(error_text, provenance)`: a tool result with
-  `isError` counts as an argument error when the call's arguments failed the
-  tool's published input schema (`schema_errors` in the call provenance), or
-  when the error text matches FastMCP's pydantic wording
+- New `_is_argument_error(error_text)`: a tool result with `isError` counts
+  as an argument error when the error text matches FastMCP's pydantic wording
   `validation error(s) for <tool>Arguments` (`_ARGUMENT_VALIDATION_ERROR`).
+  Local schema violations (`schema_errors`) alone do not count: schema-invalid
+  arguments do not prove they caused this particular server failure (e.g.
+  "index unavailable"), so such errors still fail the question.
 - `_answer_agentic`: an argument error is sent back as the `ToolMessage`
-  content (`MCP tool '<name>' failed: <error text>`, under the same tool
-  result budget as normal results), and the question goes on. Error results add
+  content (`MCP tool '<name>' failed: <error text>`), and the question goes
+  on. The error text bypasses `mcp_agent_tool_result_char_budget` (it is
+  neither cut nor counted), so the model sees what to fix even after the
+  budget is spent. Error results add
   no contexts, metadata, or `raw_response` entries. Other `isError` results
   still set `failure_kind: tool_error` and fail the question. Retries need no
   separate limit: each retry is a model round, so `mcp_max_agent_rounds`
@@ -52,14 +55,19 @@ and server errors still fail the question (#124).
 ## Verification
 - `tests/test_mcp_adapter.py`: argument error (schema + FastMCP text) goes back
   to the model and the question succeeds; FastMCP text without a published
-  schema is recognised; a server error still fails with `tool_error`; repeated
+  schema is recognised; a server error still fails with `tool_error`, also when
+  the arguments violate the schema; argument errors reach the model after the
+  tool result budget is spent; repeated
   argument errors end in the forced final answer once the rounds run out; fixed
   mode still fails on an argument error.
 - `tests/test_config.py::TestAgenticMcpBehaviourVersion`: agentic key differs
   from the literal version-2 key.
-- Full suite: 1355 passed.
+- Transport failures keep `failure_kind: transport` (pre-existing split;
+  the issue's "still fail the question" is met, the kind is not merged into
+  `tool_error`).
+- Full suite: 1357 passed.
 
 ## Follow-ups
-- Servers that report argument errors in other wording, without a published
-  input schema, are still treated as server errors. Extend
+- Servers that report argument errors in other wording are still treated as
+  server errors. Extend
   `_ARGUMENT_VALIDATION_ERROR` if such a server comes up.

@@ -516,6 +516,40 @@ def test_agentic_server_tool_errors_still_fail_the_question():
     assert metrics["tool_argument_error_count"] == 0
 
 
+def test_agentic_server_error_fails_even_when_arguments_violate_the_schema():
+    # Schema-invalid arguments do not prove they caused this server failure.
+    adapter, _ = _agentic_adapter(
+        FakeToolResult(texts=["index unavailable"], is_error=True),
+        model_responses=[AIMessage(content="", tool_calls=[_call("lookup", "1")])],
+        schemas={"lookup": _LOOKUP_SCHEMA},
+    )
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert output.diagnostics["failure_kind"] == "tool_error"
+    assert output.diagnostics["tool_argument_error_count"] == 0
+
+
+def test_agentic_argument_errors_reach_the_model_after_the_result_budget_is_spent():
+    adapter, _ = _agentic_adapter(
+        _evidence("x" * 50),
+        FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            AIMessage(content="", tool_calls=[_call("lookup", "2")]),
+            AIMessage(content="42"),
+        ],
+    )
+    adapter.tool_result_char_budget = 10
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    error_message = adapter.llm.calls[2]["messages"][-1]
+    assert "source_id" in error_message.content
+    assert "Field required" in error_message.content
+    assert output.diagnostics["tool_result_truncated_count"] == 1
+
+
 def test_agentic_argument_error_retries_are_bounded_by_the_round_budget():
     adapter, _ = _agentic_adapter(
         FakeToolResult(texts=[_FASTMCP_ARGUMENT_ERROR], is_error=True),

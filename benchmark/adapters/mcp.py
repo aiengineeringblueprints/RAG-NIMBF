@@ -223,16 +223,14 @@ def _tool_is_error(result: Any) -> bool:
     return bool(getattr(result, "isError", False) or getattr(result, "is_error", False))
 
 
-def _is_argument_error(error_text: str, provenance: dict[str, Any]) -> bool:
-    """True when an error tool result was caused by the caller's arguments.
+def _is_argument_error(error_text: str) -> bool:
+    """True when the server says an error tool result was caused by the arguments.
 
-    Either the arguments failed the tool's published input schema, or the
-    server says so: FastMCP reports pydantic argument validation as
-    ``N validation error(s) for <tool>Arguments`` (#124).
+    FastMCP reports pydantic argument validation as ``N validation error(s)
+    for <tool>Arguments`` (#124). Local schema violations alone do not count:
+    they do not prove the arguments caused this particular server failure.
     """
-    return bool(provenance.get("schema_errors")) or bool(
-        _ARGUMENT_VALIDATION_ERROR.search(error_text)
-    )
+    return bool(_ARGUMENT_VALIDATION_ERROR.search(error_text))
 
 
 def _redact_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -858,12 +856,14 @@ class McpRagAdapter:
                 diagnostics["retry_count"] += provenance["attempts"] - 1
                 if _tool_is_error(result):
                     error_message = self._tool_error_message(name, result)
-                    if not _is_argument_error(error_message, provenance):
+                    if not _is_argument_error(error_message):
                         diagnostics["failure_kind"] = "tool_error"
                         raise RuntimeError(error_message)
                     # The model's arguments were rejected: hand the error back
                     # as the tool result so it can correct the call, as a real
                     # agent host does. The round budget bounds the retries (#124).
+                    # The short error text bypasses the tool result budget so
+                    # the model always sees what to fix.
                     diagnostics["tool_argument_error_count"] += 1
                     content = error_message
                 else:
@@ -879,11 +879,11 @@ class McpRagAdapter:
                         item["rank"] = offset + int(item["rank"])
                         metadata.append(item)
                     content = _tool_message_content(result)
-                if self.tool_result_char_budget > 0:
-                    if len(content) > budget_left:
-                        diagnostics["tool_result_truncated_count"] += 1
-                        content = _cut_to_budget(content, budget_left)
-                    budget_left = max(0, budget_left - len(content))
+                    if self.tool_result_char_budget > 0:
+                        if len(content) > budget_left:
+                            diagnostics["tool_result_truncated_count"] += 1
+                            content = _cut_to_budget(content, budget_left)
+                        budget_left = max(0, budget_left - len(content))
                 messages.append(
                     ToolMessage(
                         content=content,
