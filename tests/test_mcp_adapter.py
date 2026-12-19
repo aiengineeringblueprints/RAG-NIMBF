@@ -74,6 +74,10 @@ class FakeAgentModel:
         self.schemas = schemas
         return _BoundFakeModel(self, kwargs.get("tool_choice"))
 
+    def invoke(self, messages):
+        # Called without bound tools (forced final answer fallback, #119).
+        return _BoundFakeModel(self, "unbound").invoke(messages)
+
 
 class _BoundFakeModel:
     def __init__(self, model, tool_choice):
@@ -896,6 +900,133 @@ def test_context_overflow_in_forced_final_answer_with_budget_is_classified():
     assert output.diagnostics["tool_result_truncated_count"] == 1
     assert metrics["context_overflow_count"] == 1
     assert metrics["forced_final_answer_count"] == 0
+
+
+def _tool_choice_rejection():
+    return BadRequestError(
+        "Error code: 400 - {'error': {'message': \"'tool_choice' value 'none' "
+        "is not supported by this endpoint\"}}"
+    )
+
+
+def test_rejected_tool_choice_falls_back_to_unbound_forced_answer():
+    adapter, _ = _agentic_adapter(
+        _evidence("Alpha uses hydrogen."),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            _tool_choice_rejection(),
+            AIMessage(content="Hydrogen"),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What powers Alpha?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    rejected_call, fallback_call = adapter.llm.calls[1:]
+    assert rejected_call["tool_choice"] == "none"
+    assert fallback_call["tool_choice"] == "unbound"
+    # The fallback sees the same evidence and forced-answer prompt.
+    assert fallback_call["messages"] == rejected_call["messages"]
+    assert output.answer == "Hydrogen"
+    assert output.answer_valid is True
+    assert output.diagnostics["forced_final_answer"] is True
+    assert output.diagnostics["tool_choice_fallback"] is True
+    assert "tool_choice" in output.diagnostics["tool_choice_error"]
+    assert "failure_kind" not in output.diagnostics
+    assert metrics["tool_choice_fallback_count"] == 1
+    assert metrics["forced_final_answer_count"] == 1
+    assert metrics["failure_count"] == 0
+
+
+def test_failed_fallback_after_rejected_tool_choice_has_its_own_failure_kind():
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            _tool_choice_rejection(),
+            BadRequestError("Error code: 400 - tools are required here"),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What?"}, Config())
+    metrics = adapter.aggregate_metrics([output.diagnostics])
+
+    assert len(adapter.llm.calls) == 3  # retried once, not more
+    assert output.answer_valid is False
+    assert output.diagnostics["failure_kind"] == "tool_choice_rejected"
+    assert "tool_choice" in output.diagnostics["tool_choice_error"]
+    assert metrics["tool_choice_rejected_count"] == 1
+    assert metrics["other_failure_count"] == 0
+    assert metrics["forced_final_answer_count"] == 0
+    assert metrics["tool_choice_fallback_count"] == 0
+
+
+def test_rejected_tool_choice_with_empty_fallback_answer_is_an_agent_failure():
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            _tool_choice_rejection(),
+            AIMessage(content=""),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert output.diagnostics["failure_kind"] == "agent"
+    assert "no final answer" in output.diagnostics["error"]
+
+
+def test_context_overflow_in_forced_answer_is_not_mistaken_for_tool_choice():
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            BadRequestError(
+                "maximum context length is 98304 tokens (tool_choice=none)"
+            ),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert len(adapter.llm.calls) == 2  # no fallback
+    assert output.diagnostics["failure_kind"] == "context_overflow"
+    assert "tool_choice_error" not in output.diagnostics
+
+
+class InternalServerError(Exception):
+    """Stand-in for openai.InternalServerError (HTTP 500)."""
+
+    status_code = 500
+
+
+def test_server_error_echoing_tool_choice_is_not_a_rejection():
+    adapter, _ = _agentic_adapter(
+        _evidence(),
+        model_responses=[
+            AIMessage(content="", tool_calls=[_call("search", "1", query="a")]),
+            InternalServerError(
+                "Error code: 500 - worker crashed (request: tool_choice='none')"
+            ),
+        ],
+        tools=("search",),
+    )
+    adapter.max_agent_rounds = 1
+
+    output = adapter.answer({"question": "What?"}, Config())
+
+    assert len(adapter.llm.calls) == 2  # no fallback
+    assert output.diagnostics["failure_kind"] == "other"
+    assert "tool_choice_error" not in output.diagnostics
 
 
 def test_agentic_final_answer_is_not_cut_by_the_value_fallback():

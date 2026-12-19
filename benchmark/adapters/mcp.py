@@ -35,6 +35,19 @@ _CONTEXT_OVERFLOW_MARKERS = (
     "maximum context length",
     "context_length_exceeded",
 )
+# HTTP statuses and wording of a provider rejecting a request field (#119).
+_CLIENT_REJECTION_STATUSES = {400, 422}
+_TOOL_CHOICE_REJECTION_MARKERS = (
+    "error code: 400",
+    "error code: 422",
+    "not supported",
+    "unsupported",
+    "does not support",
+    "not allowed",
+    "invalid",
+    "unrecognized",
+    "unknown parameter",
+)
 # FastMCP's wording when pydantic rejects the arguments of a tool call.
 _ARGUMENT_VALIDATION_ERROR = re.compile(r"validation errors? for \w+Arguments\b")
 # Sample failure kinds and the aggregate metric that counts each of them.
@@ -43,6 +56,7 @@ _FAILURE_KIND_METRICS = {
     "tool_error": "tool_error_count",
     "agent": "agent_failure_count",
     "context_overflow": "context_overflow_count",
+    "tool_choice_rejected": "tool_choice_rejected_count",
     "other": "other_failure_count",
 }
 
@@ -154,6 +168,22 @@ def _is_context_overflow(exc: Exception) -> bool:
     """True for provider errors saying the prompt exceeds the context window."""
     message = str(exc).lower()
     return any(marker in message for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
+def _is_tool_choice_rejection(exc: Exception) -> bool:
+    """True for provider errors rejecting the ``tool_choice`` request field.
+
+    The field name alone is not enough: other errors (a server error, a
+    context overflow) can echo request fields. The error must also be a
+    client-side rejection, by HTTP status (400/422) or by its wording.
+    """
+    message = str(exc).lower()
+    if "tool_choice" not in message or _is_context_overflow(exc):
+        return False
+    status = getattr(exc, "status_code", None)
+    return status in _CLIENT_REJECTION_STATUSES or any(
+        marker in message for marker in _TOOL_CHOICE_REJECTION_MARKERS
+    )
 
 
 def _classify_failure(exc: Exception) -> str:
@@ -898,7 +928,23 @@ class McpRagAdapter:
             diagnostics["agent_rounds"] = self.max_agent_rounds
             messages.append(HumanMessage(content=_FORCED_FINAL_ANSWER_PROMPT))
             final_model = self.llm.bind_tools(schemas, tool_choice="none")
-            response = call_model(final_model, self.max_agent_rounds + 1)
+            used_fallback = False
+            try:
+                response = call_model(final_model, self.max_agent_rounds + 1)
+            except Exception as exc:
+                if not _is_tool_choice_rejection(exc):
+                    raise
+                # The endpoint rejects tool_choice="none" (#119): retry once
+                # without bound tools. If that fails too, report the rejection
+                # as its own failure kind instead of hiding it under "other".
+                diagnostics["tool_choice_error"] = f"{type(exc).__name__}: {exc}"
+                try:
+                    response = call_model(self.llm, self.max_agent_rounds + 1)
+                except Exception as fallback_exc:
+                    if _classify_failure(fallback_exc) == "other":
+                        diagnostics["failure_kind"] = "tool_choice_rejected"
+                    raise
+                used_fallback = True
             final_text = _message_text(response).strip()
             if not final_text:
                 diagnostics["partial_completion"] = bool(diagnostics["tool_calls"])
@@ -910,6 +956,8 @@ class McpRagAdapter:
                     ),
                 )
             diagnostics["forced_final_answer"] = True
+            if used_fallback:
+                diagnostics["tool_choice_fallback"] = True
 
         if not final_text:
             diagnostics["empty_response"] = True
@@ -1082,6 +1130,9 @@ def _aggregate_mcp_metrics(
         },
         "forced_final_answer_count": sum(
             bool(item.get("forced_final_answer")) for item in active
+        ),
+        "tool_choice_fallback_count": sum(
+            bool(item.get("tool_choice_fallback")) for item in active
         ),
         "timed_out_sample_count": sum(bool(item.get("timeout")) for item in active),
         "timeout_attempt_count": timeout_attempts,
