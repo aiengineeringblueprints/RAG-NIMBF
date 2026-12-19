@@ -151,7 +151,7 @@ _ANSWERS_ANYWAY = re.compile(
     r"general knowledge|external knowledge|well[- ](?:known|established)|widely known"
     r"|commonly known|publicly known|known dataset|\bhowever\b"
     r"|\banswer: ?(?!(?:i|the question|this question|it|there|no|not|none|cannot|insufficient"
-    r"|unknown)\b)\S"
+    r"|unknown|unable|not possible)\b)\S"
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
 

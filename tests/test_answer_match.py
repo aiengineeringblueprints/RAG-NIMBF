@@ -405,6 +405,15 @@ NO_EVIDENCE_THAT = (  # sample 554adb3d2287ca44, first paragraph of a 158-word a
 )
 
 
+def test_classify_answer_counts_a_declining_final_answer_line_as_refusal():
+    answer = (
+        "Based on the tool results, I was unable to find any article about the mayor or the "
+        "policies the question describes. The retrieved passages cover unrelated sports and "
+        "technology news.\n\nAnswer: Unable to determine from the available context."
+    )
+    assert classify_answer(answer) == "refusal"
+
+
 def test_classify_answer_keeps_a_negative_verdict_or_a_later_partial_answer_as_answered():
     assert classify_answer(DECLINE_THEN_HOWEVER) == "answered"
     assert classify_answer(NO_EVIDENCE_THAT) == "answered"

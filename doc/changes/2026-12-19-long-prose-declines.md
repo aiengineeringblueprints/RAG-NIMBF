@@ -38,6 +38,15 @@ anyway stay `answered`: they make checkable claims that RAGAS judges.
   decline).
 - `classify_answer`: refusal = short rule (unchanged) or
   `leads_with_decline`. Length does not matter for the new rule.
+- Known limits (keyword heuristic, tuned on the #116 and block h answers):
+  a decline whose later sentences answer without a marker ("The context
+  does not mention the date. The launch took place in Paris ...") counts as
+  refusal; a decline that only mentions "however" or "general knowledge"
+  in passing counts as answered. "does not explicitly mention" is left out
+  on purpose: it usually introduces a caveat, not a decline. None of these
+  cases occurs among the hand-checked new agentic refusals.
+- A final "Answer: Unable to determine ..." line counts as a decline, not
+  as answering anyway (code review fix).
 - `custom_metrics.is_refusal_answer` and `declines` are unchanged (merging
   the refusal definitions is #113).
 
@@ -56,7 +65,7 @@ all checked by hand.
   deltas, finding 4, follow-up.
 - `doc/changes/2026-12-15-block-h-prompt-comparison.md`: follow-up marked
   done.
-- `doc/ragas-runtime.md`: refusal definition.
+- `doc/ragas-runtime.md`, `doc/00-README.md`: refusal definition.
 
 ## Results (recount, no new runs)
 Stored samples of `results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-1000-r1`
@@ -106,7 +115,7 @@ with the short rule are lower bounds for those cells. No config change.
   were red before `leads_with_decline`; the two h Detailed tests were red
   before the "no evidence that" and "However" exceptions.
 - All 26 new agentic refusals and the new Concise refusal reviewed by hand.
-- Full suite locally: 1348 passed.
+- Full suite locally: 1349 passed.
 
 ## Follow-ups
 - `scripts/compare_agentic_rerun.py` on the #117 branch carries an ad-hoc

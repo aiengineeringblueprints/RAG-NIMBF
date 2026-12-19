@@ -43,13 +43,15 @@ Answers and RAGAS (`scripts/analyze_prompt_block.py`):
 |---|---|---|
 | Empty answers | 528 | **2** |
 | RAGAS-judged samples | 463 | 998 |
-| Faithfulness, all / answered | 0.599 / 0.599 | **0.822 / 0.823** |
-| Answer correctness, all / answered | 0.555 / 0.555 | 0.533 / 0.534 |
+| Faithfulness, all / answered | 0.599 / 0.599 | **0.822 / 0.827** |
+| Answer correctness, all / answered | 0.555 / 0.555 | 0.533 / 0.538 |
 | answer_valid | 47.2 % | **99.8 %** |
 | Mean input tokens (all) | ~31k | ~63k |
 
 "All" means all 998 judged answers (the 2 empty answers are not judged);
-"answered" is the answered-only mean of `scripts/analyze_prompt_block.py`. Valid scores: faithfulness 979 (978 answered), answer correctness 974 (972
+"answered" is the answered-only mean of `scripts/analyze_prompt_block.py`. Valid scores: faithfulness 979 (952 answered), answer correctness 974 (947
+answered). Answered-only values recomputed on 2026-12-19 with long prose
+declines counted as refusals (#125; before: 0.823 / 0.534 with 978 / 972
 answered). Split by ground truth: faithfulness 0.893 on answerable, 0.289 on
 insufficient-information questions; answer correctness 0.560 / 0.324.
 
