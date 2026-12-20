@@ -55,13 +55,42 @@ from benchmark.regression.question_set import (
 )
 from benchmark.regression.report import render_report
 from benchmark.regression.rescore import SIDECAR_NAME, merge_rescore, sidecar_path
-from benchmark.regression.runs import EVALUATION_FIELDS, check_run_configs, find_run_config, load_run_results
+from benchmark.regression.runs import (
+    EVALUATION_FIELDS,
+    check_run_configs,
+    find_run_config,
+    load_run_results,
+)
 from benchmark.regression.verdict import STAGES, build_verdict_record, record_verdict
 
 __all__ = [
-    "EVALUATION_FIELDS", "FrozenQuestionSet", "Guardrail", "LOWER_IS_BETTER", "Paired", "RegressionCriteria",
-    "SIDECAR_NAME", "SPLITS", "STAGES", "SampleKey", "build_verdict_record", "check_run_configs",
-    "compare_runs", "decide", "find_run_config", "freeze_question_set", "jsonl_lines", "load_run_results",
-    "main", "merge_rescore", "question_categories", "read_jsonl", "record_verdict", "render_report",
-    "sample_keys", "sample_metrics", "sidecar_path", "split_status", "summarize_run",
+    "EVALUATION_FIELDS",
+    "LOWER_IS_BETTER",
+    "SIDECAR_NAME",
+    "SPLITS",
+    "STAGES",
+    "FrozenQuestionSet",
+    "Guardrail",
+    "Paired",
+    "RegressionCriteria",
+    "SampleKey",
+    "build_verdict_record",
+    "check_run_configs",
+    "compare_runs",
+    "decide",
+    "find_run_config",
+    "freeze_question_set",
+    "jsonl_lines",
+    "load_run_results",
+    "main",
+    "merge_rescore",
+    "question_categories",
+    "read_jsonl",
+    "record_verdict",
+    "render_report",
+    "sample_keys",
+    "sample_metrics",
+    "sidecar_path",
+    "split_status",
+    "summarize_run",
 ]

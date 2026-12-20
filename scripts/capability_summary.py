@@ -30,18 +30,18 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from benchmark.adapters import RAG_ADAPTER_REGISTRY  # noqa: E402
-from benchmark.chunking import STRATEGY_MAP  # noqa: E402
-from benchmark.custom_metrics import compute_custom_metrics  # noqa: E402
-from benchmark.dataset_adapters import REGISTRY as DATASET_ADAPTERS  # noqa: E402
-from benchmark.gold_retrieval_metrics import compute_gold_doc_retrieval_metrics  # noqa: E402
-from benchmark.orchestration.matrix import MATRIX_ALIASES  # noqa: E402
-from benchmark.parsing import PARSER_ADAPTER_REGISTRY  # noqa: E402
-from benchmark.prompt_templates import BUILTIN_TEMPLATES  # noqa: E402
-from benchmark.regression.metrics import RETRIEVAL_PREFIXES  # noqa: E402
-from benchmark.reranker import RERANKER_PROVIDERS  # noqa: E402
-from benchmark.retrieval import available_vector_store_backends  # noqa: E402
-from config import RAGAS_METRIC_NAMES, RETRIEVAL_STRATEGIES, BenchmarkConfig  # noqa: E402
+from benchmark.adapters import RAG_ADAPTER_REGISTRY
+from benchmark.chunking import STRATEGY_MAP
+from benchmark.custom_metrics import compute_custom_metrics
+from benchmark.dataset_adapters import REGISTRY as DATASET_ADAPTERS
+from benchmark.gold_retrieval_metrics import compute_gold_doc_retrieval_metrics
+from benchmark.orchestration.matrix import MATRIX_ALIASES
+from benchmark.parsing import PARSER_ADAPTER_REGISTRY
+from benchmark.prompt_templates import BUILTIN_TEMPLATES
+from benchmark.regression.metrics import RETRIEVAL_PREFIXES
+from benchmark.reranker import RERANKER_PROVIDERS
+from benchmark.retrieval import available_vector_store_backends
+from config import RAGAS_METRIC_NAMES, RETRIEVAL_STRATEGIES, BenchmarkConfig
 
 # Chunking strategies get_chunker() handles outside STRATEGY_MAP.
 EXTRA_CHUNKING_STRATEGIES = ("paragraph", "semantic")
@@ -110,9 +110,11 @@ def _axes() -> list[tuple[str, str, str]]:
         ),
         (
             "Retrieval",
-            f"{_code(RETRIEVAL_STRATEGIES)}; `hybrid` = BM25 + dense with reciprocal rank fusion "
-            "(k=60), weighted by `retrieval_hybrid_alpha`; multi-hop rounds; managed-system "
-            "candidate/threshold/keyword knobs; `retrieval_mode: direct` = no-retrieval baseline",
+            (
+                f"{_code(RETRIEVAL_STRATEGIES)}; `hybrid` = BM25 + dense with reciprocal rank fusion "
+                "(k=60), weighted by `retrieval_hybrid_alpha`; multi-hop rounds; managed-system "
+                "candidate/threshold/keyword knobs; `retrieval_mode: direct` = no-retrieval baseline"
+            ),
             _knobs("retrieval_", "custom_retrieval_"),
         ),
         ("Query-Transformation", "HyDE on/off; multi-hop follow-up queries (see Retrieval)", _knobs("retrieval_use_hyde")),

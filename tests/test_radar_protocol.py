@@ -42,11 +42,11 @@ def test_screening_baseline_runs_the_blueprint_baseline_settings_on_the_internal
 # compare reads the RAGAS rescore sidecar (scripts/rescore_ragas.py)
 # --------------------------------------------------------------------------
 
-import json  # noqa: E402
+import json
 
-import pytest  # noqa: E402
-import yaml  # noqa: E402
-from test_regression_benchmark import (  # noqa: E402
+import pytest
+import yaml
+from test_regression_benchmark import (
     BASE_CONFIG,
     CRITERIA,
     _result,
@@ -55,7 +55,7 @@ from test_regression_benchmark import (  # noqa: E402
     _write_samples,
 )
 
-from benchmark.regression import main  # noqa: E402
+from benchmark.regression import main
 
 N = 12
 
@@ -246,7 +246,7 @@ def test_compare_refuses_a_rescore_sidecar_with_other_reference_answers(tmp_path
 # Verdict records handed back to the Radar
 # --------------------------------------------------------------------------
 
-from benchmark.regression.verdict import build_verdict_record, record_verdict  # noqa: E402
+from benchmark.regression.verdict import build_verdict_record, record_verdict
 
 
 def _record(tmp_path, baseline_bert, candidate_bert, *, base_scores=None, cand_scores=None,
