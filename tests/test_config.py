@@ -1881,3 +1881,77 @@ class TestAgenticMcpBehaviourVersion:
     )
     def test_non_agentic_keys_are_unchanged(self, overrides, expected):
         assert _make_config(**overrides).name == expected
+
+
+# ---------------------------------------------------------------------------
+# Judge-free metrics (#137)
+# ---------------------------------------------------------------------------
+
+class TestJudgeFreeMetricsSettings:
+    def test_families_default_off_with_documented_thresholds(self):
+        cfg = _make_config()
+
+        assert cfg.copy_ceiling_enabled is False
+        assert cfg.evidence_attribution_enabled is False
+        assert cfg.answerability_enabled is False
+        assert cfg.copy_ceiling_max_window_sentences == 3
+        assert cfg.evidence_attribution_threshold == 0.75
+        assert cfg.answerability_sufficiency_threshold == 0.8
+
+    def test_env_fallback(self):
+        env = {
+            **_MINIMAL_MATRIX_ENV,
+            "COPY_CEILING_ENABLED": "true",
+            "COPY_CEILING_MAX_WINDOW_SENTENCES": "5",
+            "EVIDENCE_ATTRIBUTION_ENABLED": "true",
+            "EVIDENCE_ATTRIBUTION_THRESHOLD": "0.7",
+            "ANSWERABILITY_ENABLED": "true",
+            "ANSWERABILITY_SUFFICIENCY_THRESHOLD": "0.9",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            cfg = get_all_combinations()[0]
+
+        assert cfg.copy_ceiling_enabled is True
+        assert cfg.copy_ceiling_max_window_sentences == 5
+        assert cfg.evidence_attribution_enabled is True
+        assert cfg.evidence_attribution_threshold == 0.7
+        assert cfg.answerability_enabled is True
+        assert cfg.answerability_sufficiency_threshold == 0.9
+
+    def test_settings_via_manifest(self):
+        from benchmark.orchestration.matrix import (
+            ExperimentSpec,
+            build_configs_from_spec,
+        )
+
+        spec = ExperimentSpec(
+            name="jf", dataset={}, matrix={},
+            settings={
+                "copy_ceiling_enabled": "true",
+                "copy_ceiling_max_window_sentences": "2",
+                "evidence_attribution_enabled": True,
+                "evidence_attribution_threshold": "0.8",
+                "answerability_enabled": True,
+                "answerability_sufficiency_threshold": 0.6,
+            },
+        )
+
+        cfg = build_configs_from_spec(spec, base_configs=[_make_config()])[0]
+
+        assert cfg.copy_ceiling_enabled is True
+        assert cfg.copy_ceiling_max_window_sentences == 2
+        assert cfg.evidence_attribution_enabled is True
+        assert cfg.evidence_attribution_threshold == 0.8
+        assert cfg.answerability_enabled is True
+        assert cfg.answerability_sufficiency_threshold == 0.6
+
+    @pytest.mark.parametrize("field,value", [
+        ("copy_ceiling_max_window_sentences", 0),
+        ("evidence_attribution_threshold", 0.0),
+        ("evidence_attribution_threshold", 1.5),
+        ("answerability_sufficiency_threshold", 0.0),
+        ("answerability_sufficiency_threshold", 1.01),
+    ])
+    def test_out_of_range_values_rejected(self, field, value):
+        with pytest.raises(ValueError, match=field):
+            validate_benchmark_config(_make_config(**{field: value}))

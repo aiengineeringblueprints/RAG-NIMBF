@@ -35,6 +35,15 @@ SCORER_FIELDS = (
     "mlflow_scorers",
 )
 
+# Judge-free metric families (#137): switch -> settings that move its scores.
+# Recorded only while a family is on, so runs without them keep their
+# scorer fingerprint.
+_JUDGE_FREE_FAMILIES = {
+    "copy_ceiling_enabled": ("copy_ceiling_max_window_sentences",),
+    "evidence_attribution_enabled": ("evidence_attribution_threshold",),
+    "answerability_enabled": ("answerability_sufficiency_threshold",),
+}
+
 
 def parse_experiment_metadata(value: str | Mapping[str, Any] | None) -> dict[str, str]:
     """Validate ``experiment_metadata_json``; unknown keys are rejected.
@@ -70,6 +79,7 @@ _EVALUATOR_MODULES = (
     "custom_metrics.py",
     "evaluation.py",
     "gold_retrieval_metrics.py",
+    "judge_free_metrics.py",
     "metrics.py",
     "mlflow_scorers.py",
 )
@@ -103,5 +113,23 @@ def scorer_identity(config: Any) -> dict[str, Any]:
     identity: dict[str, Any] = {
         field: _plain(getattr(config, field, None)) for field in SCORER_FIELDS
     }
+    judge_free = _judge_free_identity(config)
+    if judge_free:
+        identity["judge_free_metrics"] = judge_free
     identity["implementation"] = evaluator_implementation()
     return identity
+
+
+def _judge_free_identity(config: Any) -> dict[str, Any]:
+    settings: dict[str, Any] = {}
+    for switch, fields in _JUDGE_FREE_FAMILIES.items():
+        if not getattr(config, switch, False):
+            continue
+        for name in fields:
+            settings[name] = getattr(config, name, None)
+        if switch == "evidence_attribution_enabled":
+            settings["evidence_attribution_embedder"] = (
+                f"{getattr(config, 'embedding_provider', None)}/"
+                f"{getattr(config, 'embedding_model', None)}"
+            )
+    return settings

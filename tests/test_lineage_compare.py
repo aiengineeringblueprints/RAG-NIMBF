@@ -280,6 +280,37 @@ def test_scorer_identity_covers_critic_limits_and_implementation():
     assert "ragas" in implementation["packages"]
 
 
+def test_scorer_identity_omits_judge_free_settings_while_disabled():
+    from types import SimpleNamespace
+
+    scorer = scorer_identity(SimpleNamespace(copy_ceiling_enabled=False))
+
+    assert "judge_free_metrics" not in scorer
+
+
+def test_scorer_identity_records_enabled_judge_free_settings_and_embedder():
+    from types import SimpleNamespace
+
+    scorer = scorer_identity(
+        SimpleNamespace(
+            copy_ceiling_enabled=False,
+            copy_ceiling_max_window_sentences=3,
+            evidence_attribution_enabled=True,
+            evidence_attribution_threshold=0.8,
+            answerability_enabled=True,
+            answerability_sufficiency_threshold=0.7,
+            embedding_provider="ollama",
+            embedding_model="nomic-embed-text",
+        )
+    )
+
+    assert scorer["judge_free_metrics"] == {
+        "evidence_attribution_threshold": 0.8,
+        "evidence_attribution_embedder": "ollama/nomic-embed-text",
+        "answerability_sufficiency_threshold": 0.7,
+    }
+
+
 def test_changed_evaluator_implementation_changes_fingerprint():
     old = {**SCORER, "implementation": {"evaluator_source_sha256": "a"}}
     new = {**SCORER, "implementation": {"evaluator_source_sha256": "b"}}
