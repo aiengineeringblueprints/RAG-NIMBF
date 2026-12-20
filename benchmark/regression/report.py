@@ -27,6 +27,12 @@ def render_report(report: Mapping[str, Any]) -> str:
             components = ", ".join(f"`{field}`" for field in changed) or "none"
             lines.append(f"- candidate changes vs {ref}: {components}")
         lines.append("")
+    rescore = report.get("ragas_rescore")
+    if rescore:
+        lines.append("RAGAS rescore sidecars: " + ", ".join(
+            f"{name} **{info['status']}**" for name, info in rescore.items()))
+        lines += [f"- {name}: {info['reason']}" for name, info in rescore.items() if info["status"] != "absent"]
+        lines.append("")
     for ref, comparison in report["comparisons"].items():
         verdict = comparison["verdict"]
         lines += [
@@ -35,6 +41,7 @@ def render_report(report: Mapping[str, Any]) -> str:
             f"Primary metric: `{verdict['primary']}`" + (" (fallback)" if verdict.get("primary_fallback") else ""),
             "",
             *[f"- {reason}" for reason in verdict["reasons"]],
+            *[f"- guardrail `{g}` breached" for g in verdict.get("breached_guardrails", [])],
             *[f"- guardrail `{g}` skipped: not scored in both runs" for g in verdict["skipped_guardrails"]],
             "",
             f"| metric | {ref} | candidate | delta | 95% CI | sign test p | n |",
