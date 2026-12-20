@@ -117,6 +117,7 @@ def summarize_run(
             "total_seconds_mean": statistics.fmean(seconds),
             "total_seconds_median": statistics.median(seconds),
             "total_seconds_p95": _p95(seconds),
+            "total_seconds_sum": sum(seconds),
         }
         latency.update({f"{k}_mean": v for k, v in means(["ttft_seconds"]).items()})
 

@@ -1,4 +1,4 @@
-"""CLI: ``python -m benchmark.regression freeze | verify | compare``."""
+"""CLI: ``python -m benchmark.regression freeze | verify | compare | verdict``."""
 
 from __future__ import annotations
 
@@ -20,7 +20,9 @@ from benchmark.regression.question_set import (
     split_status,
 )
 from benchmark.regression.report import render_report
+from benchmark.regression.rescore import merge_rescore
 from benchmark.regression.runs import check_run_configs, find_run_config, load_run_results
+from benchmark.regression.verdict import STAGES, build_verdict_record, record_verdict
 
 
 def _cmd_freeze(args: argparse.Namespace) -> int:
@@ -122,13 +124,18 @@ def _cmd_compare(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
-    results = {name: load_run_results(path) for name, path in runs.items()}
+    results, rescore = {}, {}
+    for name, path in runs.items():
+        results[name], rescore[name] = merge_rescore(path, load_run_results(path))
+        if rescore[name]["status"] == "partial":
+            print(f"warning: {name}: RAGAS rescore sidecar ignored ({rescore[name]['reason']})", file=sys.stderr)
     report = {
         "split": args.split,
         "question_set_sha256": actual,
         "runs": runs,
         "criteria": criteria.as_dict(),
         "config_check": config_check,
+        "ragas_rescore": rescore,
         "summaries": {name: summarize_run(res, question_set) for name, res in results.items()},
         "comparisons": {
             ref: compare_runs(results[ref], results["candidate"], criteria=criteria, question_set=question_set)
@@ -142,6 +149,35 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     for ref, comparison in report["comparisons"].items():
         print(f"candidate vs {ref}: {comparison['verdict']['decision']}")
     print(f"report: {out / 'report.md'}")
+    return 0
+
+
+def _cmd_verdict(args: argparse.Namespace) -> int:
+    report = json.loads(Path(args.comparison).read_text(encoding="utf-8"))
+    manifests = {}
+    for item in args.manifest:
+        role, sep, path = item.partition("=")
+        if not sep or not role or not path:
+            print(f"--manifest expects ROLE=PATH, got {item!r}", file=sys.stderr)
+            return 1
+        manifests[role] = path
+    try:
+        record = build_verdict_record(
+            report,
+            proposal_id=args.proposal_id,
+            stage=args.stage,
+            against=args.against,
+            radar_gap=args.radar_gap,
+            manifests=manifests,
+            gpu_hours=args.gpu_hours,
+        )
+    except ValueError as exc:
+        print(f"no verdict recorded: {exc}", file=sys.stderr)
+        return 1
+    record_verdict(record, args.out)
+    print(f"{record['proposal_id']} ({record['stage']}): {record['verdict']}, ragas {record['ragas']}"
+          + (" [provisional]" if record["provisional"] else ""))
+    print(f"recorded in {args.out}")
     return 0
 
 
@@ -176,6 +212,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     compare.add_argument("--candidate", required=True)
     compare.add_argument("--out", required=True)
     compare.set_defaults(func=_cmd_compare)
+
+    verdict = sub.add_parser("verdict", help="record a Radar proposal verdict from a comparison.json")
+    verdict.add_argument("--comparison", required=True, help="comparison.json written by compare")
+    verdict.add_argument("--proposal-id", required=True)
+    verdict.add_argument("--stage", choices=STAGES, required=True)
+    verdict.add_argument("--against", choices=("baseline", "best"), default="baseline",
+                         help="reference run the candidate is judged against")
+    verdict.add_argument("--radar-gap", help="Radar gap note the proposal addresses")
+    verdict.add_argument("--manifest", action="append", default=[], metavar="ROLE=PATH",
+                         help="experiment manifest of a run (repeatable), e.g. candidate=experiments/...")
+    verdict.add_argument("--gpu-hours", type=float, help="GPU hours spent on the candidate run")
+    verdict.add_argument("--out", default="doc/radar/verdicts.json", help="version-controlled verdict file")
+    verdict.set_defaults(func=_cmd_verdict)
 
     args = parser.parse_args(argv)
     return args.func(args)

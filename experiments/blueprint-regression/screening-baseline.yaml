@@ -1,0 +1,60 @@
+# Radar evaluation protocol (spec #130, issue #136): SCREENING BASELINE.
+# The Blueprint reference baseline (baseline.yaml) run on the internal
+# pipeline: same frozen dev split, corpus, chunking 1000/200, embedder,
+# top-k, generator and prompt. It differs from baseline.yaml only in
+#   - the adapter (internal instead of enterprise_rag_mcp; the Blueprint-only
+#     enterprise_rag_mcp_* switches, e.g. query refinement and guardrails, do
+#     not exist on the internal pipeline), and
+#   - ragas_enabled: false, because screening runs need no critic LLM
+#     (about 30 min instead of 2-3 h per config). The primary metric falls
+#     back to bert_score_f1 and screening verdicts are provisional.
+# tests/test_radar_protocol.py asserts this equivalence field by field.
+#
+# Screening candidates copy this file and change ONE component; they are
+# compared against a run of this file (never against Blueprint runs):
+#   python -m benchmark.regression compare --split dev \
+#     --baseline <screening-baseline run> --best <screening-baseline run> \
+#     --candidate <screening candidate run> ...
+# Never edit this file once a run of it exists (new file instead).
+# Guide: doc/blueprint-regression-benchmark.md, "Radar proposals".
+#
+# Question set: datasets/blueprint_regression/v1 (only manifest.json is
+# committed; rebuild + verify the split files first, see the guide).
+# Run:
+#   python -m benchmark.worker run experiments/blueprint-regression/screening-baseline.yaml \
+#     --run-dir results/<runN>
+experiment_name: blueprint-regression-v1-screening-baseline
+
+dataset:
+  name: jsonl
+  subset: null
+  path: datasets/blueprint_regression/v1/dev.jsonl
+  sample_size: 500                 # the whole dev split
+
+settings:
+  rag_system_adapter: internal
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: similarity
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  # Kept identical to baseline.yaml so config_check stays comparable; no
+  # critic call is made while ragas_enabled is false.
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_enabled: false             # screening: no RAGAS (spec #130, story 7)
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_top_k: [12]
+  chunking_strategies: [recursive]
+  chunk_sizes: [1000]
+  chunk_overlaps: [200]
+  prompt_templates: [concise]
+  reranker_models: [null]

@@ -9,6 +9,9 @@ from langchain_core.documents import Document
 
 from benchmark.providers import parse_model_id
 
+# Provider prefixes get_reranker() accepts (``<provider>:<model>``).
+RERANKER_PROVIDERS: tuple[str, ...] = ("huggingface",)
+
 
 class Reranker(Protocol):
     """Protocol for reranker implementations."""
@@ -76,5 +79,5 @@ def get_reranker(model_string: str | None) -> Reranker | None:
 
     raise ValueError(
         f"Unsupported reranker provider '{provider}'. "
-        "Supported: 'huggingface'."
+        f"Supported: {', '.join(repr(p) for p in RERANKER_PROVIDERS)}."
     )

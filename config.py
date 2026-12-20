@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 from benchmark.generation import AnswerStripMode
 from benchmark.providers import THINKING_CONTROLS, parse_model_id
 
+# Retrieval strategies of the internal pipeline (benchmark/retrieval.py).
+RETRIEVAL_STRATEGIES: tuple[str, ...] = ("similarity", "mmr", "hybrid")
+
 # RAGAS metrics the evaluator can run (benchmark.evaluation builds them).
 # Default is the full set; RAGAS_METRICS / ragas_metrics selects a subset.
 RAGAS_METRIC_NAMES: tuple[str, ...] = (
@@ -974,9 +977,9 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
 
     # Retrieval strategy
     retrieval_strategy = os.getenv("RETRIEVAL_STRATEGY", "similarity").strip().lower()
-    if retrieval_strategy not in ("similarity", "mmr", "hybrid"):
+    if retrieval_strategy not in RETRIEVAL_STRATEGIES:
         raise ValueError(
-            f"Invalid RETRIEVAL_STRATEGY={retrieval_strategy!r}. Use: similarity, mmr, hybrid"
+            f"Invalid RETRIEVAL_STRATEGY={retrieval_strategy!r}. Use: {', '.join(RETRIEVAL_STRATEGIES)}"
         )
     _fk_raw = os.getenv("RETRIEVAL_FETCH_K", "").strip()
     retrieval_fetch_k = int(_fk_raw) if _fk_raw else None

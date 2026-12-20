@@ -102,12 +102,13 @@ def _worsening(name: str, value: float) -> float:
     return value if name in LOWER_IS_BETTER else -value
 
 
-def _verdict(metrics: Mapping[str, Mapping[str, Any]], criteria: RegressionCriteria) -> dict[str, Any]:
+def decide(metrics: Mapping[str, Mapping[str, Any]], criteria: RegressionCriteria) -> dict[str, Any]:
+    """Accept / reject / inconclusive from per-metric comparisons and criteria."""
     primary = next((m for m in criteria.primary if m in metrics), None)
     reasons: list[str] = []
     skipped: list[str] = []
 
-    breached = False
+    breached_guardrails: list[str] = []
     for name, limits in criteria.guardrails.items():
         entry = metrics.get(name)
         if entry is None:
@@ -115,14 +116,15 @@ def _verdict(metrics: Mapping[str, Mapping[str, Any]], criteria: RegressionCrite
             continue
         worse = _worsening(name, entry["delta"])
         if limits.max_worsening is not None and worse > limits.max_worsening:
-            breached = True
+            breached_guardrails.append(name)
             reasons.append(f"{name} worsened by {worse:.4f} (> {limits.max_worsening})")
         if limits.max_worsening_pct is not None and entry["delta_pct"] is not None:
             worse_pct = _worsening(name, entry["delta_pct"])
             if worse_pct > limits.max_worsening_pct:
-                breached = True
+                breached_guardrails.append(name)
                 reasons.append(f"{name} worsened by {worse_pct:.1f}% (> {limits.max_worsening_pct}%)")
 
+    breached = bool(breached_guardrails)
     if primary is None:
         return {
             "decision": "reject" if breached else "inconclusive",
@@ -130,6 +132,7 @@ def _verdict(metrics: Mapping[str, Mapping[str, Any]], criteria: RegressionCrite
             "primary_fallback": False,
             "reasons": reasons + ["no primary metric available in both runs"],
             "skipped_guardrails": skipped,
+            "breached_guardrails": sorted(set(breached_guardrails)),
         }
     primary_fallback = primary != criteria.primary[0]
     if primary_fallback:
@@ -164,6 +167,7 @@ def _verdict(metrics: Mapping[str, Mapping[str, Any]], criteria: RegressionCrite
         "primary_fallback": primary_fallback,
         "reasons": reasons,
         "skipped_guardrails": skipped,
+        "breached_guardrails": sorted(set(breached_guardrails)),
     }
 
 
@@ -223,4 +227,4 @@ def compare_runs(
         if triples:
             metrics[name] = _metric_comparison(Paired.from_triples(triples), criteria)
 
-    return {"n": len(base_keys), "metrics": metrics, "verdict": _verdict(metrics, criteria)}
+    return {"n": len(base_keys), "metrics": metrics, "verdict": decide(metrics, criteria)}
