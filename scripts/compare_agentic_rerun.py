@@ -29,7 +29,6 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
-import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -46,19 +45,12 @@ from analyze_prompt_block import (  # noqa: E402
     summarise_cell,
 )
 
-from benchmark.answer_match import ground_truth_insufficient  # noqa: E402
-
-RESCORE_FILE = "ragas_rescore_v2.json"
-# Long declines the refusal classifier misses (it only counts declines of 30
-# words or less). A rough count until #125 settles the refusal definition.
-PROSE_DECLINE = re.compile(
-    r"does not (contain|provide|mention|specify|include)|insufficient information"
-    r"|cannot (be )?(determine|answer)|no (information|evidence)"
-    r"|not (enough|sufficient) information|unable to",
-    re.IGNORECASE,
+from benchmark.answer_match import (  # noqa: E402
+    ground_truth_insufficient,
+    leads_with_decline,
 )
 
-
+RESCORE_FILE = "ragas_rescore_v2.json"
 def _load_samples(path: Path) -> list[dict]:
     with gzip.open(path, "rt", encoding="utf-8") as fh:
         results = json.load(fh).get("results") or []
@@ -104,7 +96,8 @@ def summarise_agentic(samples: list[dict]) -> dict:
     diagnostics = [s.get("adapter_diagnostics") or {} for s in samples]
     answers = [(s.get("answer") or "").strip() for s in samples]
     forced = [bool(d.get("forced_final_answer")) for d in diagnostics]
-    declines = [bool(PROSE_DECLINE.search(a)) for a in answers]
+    # Declines that lead a longer answer; counted as refusals since #125.
+    declines = [leads_with_decline(a) for a in answers]
     insufficient = [ground_truth_insufficient(s) for s in samples]
     return {
         "n": len(samples),
