@@ -141,7 +141,7 @@ matrix:
 | `mcp_execution_mode` | `MCP_EXECUTION_MODE` | `fixed` or `agentic` (§1). |
 | `mcp_allowed_tools_json` | `MCP_ALLOWED_TOOLS_JSON` | Tools the agent may call; must exist on the server. |
 | `mcp_agent_tool_result_char_budget` | `MCP_AGENT_TOOL_RESULT_CHAR_BUDGET` | Agentic only: characters of tool results the model may see per question. It counts tool results only, not the system prompt, question or tool schemas, so leave headroom. A result that crosses the budget is cut with a `[tool result truncated …]` marker; later results are replaced by `[tool result omitted …]`. Contexts and retrieval metrics keep the full tool output. Set it when tool results can exceed the generator's context window (whole documents, parallel searches); roughly `(context tokens − headroom) × 3`. `0` (default) disables it and keeps the run key unchanged. |
-| `mcp_max_agent_rounds` | `MCP_MAX_AGENT_ROUNDS` | Tool rounds the model may use. If it still requests tools in the last round, those tools run and the model gets one more call with tool calls disabled (`tool_choice="none"`) to answer from the gathered evidence (`forced_final_answer`). Default 4. |
+| `mcp_max_agent_rounds` | `MCP_MAX_AGENT_ROUNDS` | Tool rounds the model may use. If it still requests tools in the last round, those tools run and the model gets one more call with tool calls disabled (`tool_choice="none"`) to answer from the gathered evidence (`forced_final_answer`). If the endpoint rejects `tool_choice="none"`, that call is retried once without bound tools (`tool_choice_fallback`). Default 4. |
 | `mcp_timeout_seconds` | `MCP_TIMEOUT_SECONDS` | Per-operation timeout. |
 | `mcp_max_retries`, `mcp_retry_backoff_seconds` | `MCP_MAX_RETRIES`, `MCP_RETRY_BACKOFF_SECONDS` | Retries for transport exceptions (not for tool errors). |
 | `mcp_continue_on_error` | `MCP_CONTINUE_ON_ERROR` | Record a failed question and continue (default) instead of aborting the run. |
@@ -237,11 +237,14 @@ them under `adapter_metrics`, including the per-tool dictionary.
 | `sample_count`, `successful_samples` | Questions run / answered without error or empty response. |
 | `failure_count`, `failure_rate` | Questions with an error or an empty response. |
 | `transport_failure_count` | Connection broke or timed out on every retry. Server availability problem. |
-| `tool_error_count` | The server answered with `isError` (it rejected the call). |
+| `tool_error_count` | The server answered with `isError` (it rejected the call). In agentic mode only errors not caused by the model's arguments end up here; argument errors go back to the model (see `tool_argument_error_count`). |
+| `tool_argument_error_count` | Agentic tool calls the tool rejected because of the model's arguments (the server reported `validation error for <tool>Arguments`; a local schema violation alone does not count). The error text goes back to the model as the tool result, outside the tool result budget, so it can fix the call; the round budget limits retries. Not a failure. `None` in fixed mode, where such an error still fails the question as `tool_error`. |
 | `agent_failure_count` | The agent called a non-allowed tool, sent non-object arguments, ran out of rounds and gave no final answer even with tools disabled, or returned an empty final answer. Model problem. |
 | `context_overflow_count` | The provider rejected a model call because the prompt exceeded the context window (agentic: too many or too large tool results). Budget problem: set `mcp_agent_tool_result_char_budget`, or lower `retrieval_top_k`, rounds, or the retrieval unit size. |
+| `tool_choice_rejected_count` | Agentic: the endpoint rejected `tool_choice="none"` in the forced final answer call, and the one retry without bound tools failed as well. Endpoint compatibility problem, not a model or server one. |
 | `other_failure_count` | Anything else, e.g. the generator call failed. |
 | `forced_final_answer_count` | Agentic questions answered in the extra no-tools call after the round budget was spent. Not a failure; a high count means the budget is tight. |
+| `tool_choice_fallback_count` | Forced final answers the endpoint only gave after rejecting `tool_choice="none"`: the call was retried once without bound tools and answered. Not a failure (also counted in `forced_final_answer_count`); non-zero means the endpoint does not support `tool_choice="none"`. |
 | `timed_out_sample_count`, `timeout_attempt_count` | Questions that ended in a timeout / individual timed-out attempts. |
 | `retry_count` | Transport retries across all calls. |
 | `empty_response_count` | Tool or agent returned nothing. |
@@ -286,12 +289,15 @@ material for the aggregates and for debugging:
   `total_seconds`, `is_error`, `attempt_errors`, `timeout_attempts`,
   `schema_valid`, `schema_errors` (path and rule only, never argument values).
 - `failure_kind` (`transport` | `tool_error` | `agent` | `context_overflow` |
-  `other`), `error`,
+  `tool_choice_rejected` | `other`), `error`,
   `error_type`, `timeout`, `partial_completion`, `empty_response`.
 - `cold_start`, `connection_seconds`, `total_seconds`, `generation_seconds`,
   `retry_count`.
 - Agentic only: `agent_rounds`, `model_calls`, `tool_schema_chars`,
-  `forced_final_answer`, `tool_result_truncated_count`. The model sees each
+  `forced_final_answer`, `tool_result_truncated_count`,
+  `tool_argument_error_count`; `tool_choice_error` (the endpoint's rejection
+  of `tool_choice="none"`) and `tool_choice_fallback` (answered by the retry
+  without bound tools) when the forced call was rejected. The model sees each
   tool result's payload once (`structuredContent` as JSON, else the text
   content); the full result is kept in `raw_response`.
 
@@ -337,9 +343,11 @@ experiments, and say so in the experiment name.
 1. `avg_contexts_per_question` and `avg_context_chars_per_question` are close
    between systems.
 2. `failure_rate` is low; if not, `failure_kind` tells you whose fault it is
-   (`transport` = server/network, `tool_error` = server rejected the call,
+   (`transport` = server/network, `tool_error` = server rejected the call
+   for a reason other than the agent's arguments,
    `agent` = model, `context_overflow` = tool results exceed the model's
-   context window).
+   context window, `tool_choice_rejected` = the endpoint supports neither
+   `tool_choice="none"` nor the forced final call without tools).
 3. Agentic: `schema_invalid_call_rate` and `duplicate_tool_call_rate` near 0;
    `agent_rounds_max` below `mcp_max_agent_rounds`.
 4. The planned dataset is `jsonl-shared/` (`python -m benchmark.worker plan <manifest>`).
@@ -363,9 +371,10 @@ in the manifest (the shipped ones do) or remove them from `.env`.
   through it and cut many answers to number fragments such as `-034`.
 - **Resuming agentic runs across adapter changes**: agentic MCP configs carry
   a behaviour version (`MCP_AGENTIC_BEHAVIOUR_VERSION` in `config.py`) in the
-  `_managed-<hash>` part of their run key. Since #109 it is `2`, so resuming a
-  pre-#109 agentic run directory with `--run-dir` starts a new config key with
-  fresh samples; the old key stays in `progress.json` as an unfinished entry.
+  `_managed-<hash>` part of their run key. It was `2` since #109 and is `3`
+  since #124, so resuming an older agentic run directory with `--run-dir`
+  starts a new config key with fresh samples; the old key stays in
+  `progress.json` as an unfinished entry.
   Fixed-mode MCP, HTTP and internal configs keep their keys. Bump the version
   whenever an adapter change makes agentic samples incomparable.
 - **Span metrics in agentic runs** are averaged over questions that have

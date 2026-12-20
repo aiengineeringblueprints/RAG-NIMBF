@@ -159,6 +159,10 @@ python -m benchmark.reporting.ragas_rescore results/runN \
   `refusal` / `empty`) and reports `metric_means_answered` next to the raw
   means; report answered-only faithfulness together with the refusal rate.
   See `doc/changes/2026-12-13-rescore-answered-only-and-prompt-control.md`.
+  A refusal (`benchmark.answer_match.classify_answer`) is a short decline
+  (refusal phrase, at most 30 words) or a long answer that opens with a
+  decline ("Based on the tool results, I cannot identify ...") and does not
+  answer anyway; see `doc/changes/2026-12-19-long-prose-declines.md`.
 - **Prompt-template comparisons with in-run RAGAS** (MultiHop blocks g/h):
   `scripts/analyze_prompt_block.py <run_dir> [--out file.json]` reads the
   stored per-sample scores (no judge calls) and reports one row per

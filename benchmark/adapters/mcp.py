@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -34,12 +35,28 @@ _CONTEXT_OVERFLOW_MARKERS = (
     "maximum context length",
     "context_length_exceeded",
 )
+# HTTP statuses and wording of a provider rejecting a request field (#119).
+_CLIENT_REJECTION_STATUSES = {400, 422}
+_TOOL_CHOICE_REJECTION_MARKERS = (
+    "error code: 400",
+    "error code: 422",
+    "not supported",
+    "unsupported",
+    "does not support",
+    "not allowed",
+    "invalid",
+    "unrecognized",
+    "unknown parameter",
+)
+# FastMCP's wording when pydantic rejects the arguments of a tool call.
+_ARGUMENT_VALIDATION_ERROR = re.compile(r"validation errors? for \w+Arguments\b")
 # Sample failure kinds and the aggregate metric that counts each of them.
 _FAILURE_KIND_METRICS = {
     "transport": "transport_failure_count",
     "tool_error": "tool_error_count",
     "agent": "agent_failure_count",
     "context_overflow": "context_overflow_count",
+    "tool_choice_rejected": "tool_choice_rejected_count",
     "other": "other_failure_count",
 }
 
@@ -153,6 +170,22 @@ def _is_context_overflow(exc: Exception) -> bool:
     return any(marker in message for marker in _CONTEXT_OVERFLOW_MARKERS)
 
 
+def _is_tool_choice_rejection(exc: Exception) -> bool:
+    """True for provider errors rejecting the ``tool_choice`` request field.
+
+    The field name alone is not enough: other errors (a server error, a
+    context overflow) can echo request fields. The error must also be a
+    client-side rejection, by HTTP status (400/422) or by its wording.
+    """
+    message = str(exc).lower()
+    if "tool_choice" not in message or _is_context_overflow(exc):
+        return False
+    status = getattr(exc, "status_code", None)
+    return status in _CLIENT_REJECTION_STATUSES or any(
+        marker in message for marker in _TOOL_CHOICE_REJECTION_MARKERS
+    )
+
+
 def _classify_failure(exc: Exception) -> str:
     """Failure kind for an exception no code path has classified yet."""
     if isinstance(exc, McpToolCallFailure):
@@ -218,6 +251,16 @@ def _result_payload(result: Any, field_path: str | None) -> Any:
 
 def _tool_is_error(result: Any) -> bool:
     return bool(getattr(result, "isError", False) or getattr(result, "is_error", False))
+
+
+def _is_argument_error(error_text: str) -> bool:
+    """True when the server says an error tool result was caused by the arguments.
+
+    FastMCP reports pydantic argument validation as ``N validation error(s)
+    for <tool>Arguments`` (#124). Local schema violations alone do not count:
+    they do not prove the arguments caused this particular server failure.
+    """
+    return bool(_ARGUMENT_VALIDATION_ERROR.search(error_text))
 
 
 def _redact_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -772,6 +815,7 @@ class McpRagAdapter:
         diagnostics["model_calls"] = 0
         diagnostics["tool_schema_chars"] = 0
         diagnostics["tool_result_truncated_count"] = 0
+        diagnostics["tool_argument_error_count"] = 0
         budget_left = self.tool_result_char_budget
         model = self.llm.bind_tools(schemas)
         messages: list[Any] = [
@@ -841,25 +885,35 @@ class McpRagAdapter:
                 diagnostics["tool_calls"].append(provenance)
                 diagnostics["retry_count"] += provenance["attempts"] - 1
                 if _tool_is_error(result):
-                    diagnostics["failure_kind"] = "tool_error"
-                    raise RuntimeError(self._tool_error_message(name, result))
-                raw = _serialize_result(result)
-                raw_results.append(raw)
-                payload = _result_payload(result, self.result_field)
-                call_contexts = _as_texts(payload)
-                offset = len(contexts)
-                contexts.extend(call_contexts)
-                for item in _as_metadata(
-                    payload, len(call_contexts), name, self.transport
-                ):
-                    item["rank"] = offset + int(item["rank"])
-                    metadata.append(item)
-                content = _tool_message_content(result)
-                if self.tool_result_char_budget > 0:
-                    if len(content) > budget_left:
-                        diagnostics["tool_result_truncated_count"] += 1
-                        content = _cut_to_budget(content, budget_left)
-                    budget_left = max(0, budget_left - len(content))
+                    error_message = self._tool_error_message(name, result)
+                    if not _is_argument_error(error_message):
+                        diagnostics["failure_kind"] = "tool_error"
+                        raise RuntimeError(error_message)
+                    # The model's arguments were rejected: hand the error back
+                    # as the tool result so it can correct the call, as a real
+                    # agent host does. The round budget bounds the retries (#124).
+                    # The short error text bypasses the tool result budget so
+                    # the model always sees what to fix.
+                    diagnostics["tool_argument_error_count"] += 1
+                    content = error_message
+                else:
+                    raw = _serialize_result(result)
+                    raw_results.append(raw)
+                    payload = _result_payload(result, self.result_field)
+                    call_contexts = _as_texts(payload)
+                    offset = len(contexts)
+                    contexts.extend(call_contexts)
+                    for item in _as_metadata(
+                        payload, len(call_contexts), name, self.transport
+                    ):
+                        item["rank"] = offset + int(item["rank"])
+                        metadata.append(item)
+                    content = _tool_message_content(result)
+                    if self.tool_result_char_budget > 0:
+                        if len(content) > budget_left:
+                            diagnostics["tool_result_truncated_count"] += 1
+                            content = _cut_to_budget(content, budget_left)
+                        budget_left = max(0, budget_left - len(content))
                 messages.append(
                     ToolMessage(
                         content=content,
@@ -874,7 +928,23 @@ class McpRagAdapter:
             diagnostics["agent_rounds"] = self.max_agent_rounds
             messages.append(HumanMessage(content=_FORCED_FINAL_ANSWER_PROMPT))
             final_model = self.llm.bind_tools(schemas, tool_choice="none")
-            response = call_model(final_model, self.max_agent_rounds + 1)
+            used_fallback = False
+            try:
+                response = call_model(final_model, self.max_agent_rounds + 1)
+            except Exception as exc:
+                if not _is_tool_choice_rejection(exc):
+                    raise
+                # The endpoint rejects tool_choice="none" (#119): retry once
+                # without bound tools. If that fails too, report the rejection
+                # as its own failure kind instead of hiding it under "other".
+                diagnostics["tool_choice_error"] = f"{type(exc).__name__}: {exc}"
+                try:
+                    response = call_model(self.llm, self.max_agent_rounds + 1)
+                except Exception as fallback_exc:
+                    if _classify_failure(fallback_exc) == "other":
+                        diagnostics["failure_kind"] = "tool_choice_rejected"
+                    raise
+                used_fallback = True
             final_text = _message_text(response).strip()
             if not final_text:
                 diagnostics["partial_completion"] = bool(diagnostics["tool_calls"])
@@ -886,6 +956,8 @@ class McpRagAdapter:
                     ),
                 )
             diagnostics["forced_final_answer"] = True
+            if used_fallback:
+                diagnostics["tool_choice_fallback"] = True
 
         if not final_text:
             diagnostics["empty_response"] = True
@@ -1042,6 +1114,11 @@ def _aggregate_mcp_metrics(
     schema_chars = [
         int(item["tool_schema_chars"]) for item in active if "tool_schema_chars" in item
     ]
+    argument_errors = [
+        int(item["tool_argument_error_count"])
+        for item in active
+        if "tool_argument_error_count" in item
+    ]
     return {
         "sample_count": len(active),
         "successful_samples": len(active) - failures,
@@ -1053,6 +1130,9 @@ def _aggregate_mcp_metrics(
         },
         "forced_final_answer_count": sum(
             bool(item.get("forced_final_answer")) for item in active
+        ),
+        "tool_choice_fallback_count": sum(
+            bool(item.get("tool_choice_fallback")) for item in active
         ),
         "timed_out_sample_count": sum(bool(item.get("timeout")) for item in active),
         "timeout_attempt_count": timeout_attempts,
@@ -1071,6 +1151,12 @@ def _aggregate_mcp_metrics(
             sum(agent_rounds) / len(agent_rounds) if agent_rounds else None
         ),
         "agent_rounds_max": max(agent_rounds) if agent_rounds else None,
+        # Agentic calls whose arguments the tool rejected; the error went back
+        # to the model instead of failing the question (#124). None in fixed
+        # mode, where such an error still fails the question as tool_error.
+        "tool_argument_error_count": (
+            sum(argument_errors) if argument_errors else None
+        ),
         "schema_invalid_call_count": schema_invalid_calls,
         "schema_invalid_call_rate": (
             schema_invalid_calls / total_calls if total_calls else None

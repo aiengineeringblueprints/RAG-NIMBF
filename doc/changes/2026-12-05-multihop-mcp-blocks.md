@@ -304,7 +304,8 @@ answered-only means and the prompt-control block g are described in
 Judge `openai:deepseek-v4-flash` for all cells (rescore output
 `ragas_rescore_v2.json` per run dir; block g with in-run RAGAS in
 `transfer-multihop-mcp-g-prompt-control-r1`). "Answered" excludes refusals
-(`states_refusal` and ≤ 30 words) and empty answers; refusals are split into
+(`states_refusal` and ≤ 30 words, or, since #125, a long answer that opens
+with a decline and does not answer anyway) and empty answers; refusals are split into
 correct (ground truth "Insufficient information", 117 questions) and
 unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 (empty answers and samples without rebuildable contexts are not judged).
@@ -319,23 +320,24 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | d Blueprint + MCP tool | 483 | 0.755 | 0.755 | 0.539 | 0.539 | 0 | 0 |
 | e fixed (whole docs) | 1000 | 0.639 | **0.835** | **0.601** | 0.751 | 401 (116 / 285) | 0 |
 | ~~e agentic (whole docs)~~ (superseded) | ~~463~~ | ~~0.599~~ | ~~0.599~~ | ~~0.555~~ | ~~0.555~~ | ~~0~~ | ~~528~~ |
-| e agentic (whole docs), #116 rerun | 998 | 0.822 | 0.823 | 0.533 | 0.534 | 0 | 2 |
+| e agentic (whole docs), #116 rerun | 998 | 0.822 | 0.827 | 0.533 | 0.538 | 26 (21 / 5) | 2 |
 | f fixed (hybrid) | 1000 | 0.339 | 0.609 | 0.547 | 0.829 | 659 (116 / 543) | 0 |
 | f agentic (hybrid) | 726 | 0.572 | 0.572 | 0.513 | 0.513 | 0 | 265 |
 | g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 (12 / 37) | 0 |
 | g Detailed (100 q, e fixed) | 100 | **0.884** | 0.884 | 0.517 | 0.517 | 0 (0 / 0) | 0 |
 | g2 answer_partial (100 q, e fixed) | 100 | 0.579 | 0.757 | **0.662** | 0.767 | 32 (12 / 20) | 0 |
-| h Concise (e fixed) | 1000 | 0.630 | 0.846 | 0.612 | 0.770 | 399 (116 / 283) | 0 |
-| h Detailed (e fixed) | 1000 | **0.886** | **0.886** | 0.514 | 0.514 | 0 (0 / 0) | 0 |
+| h Concise (e fixed) | 1000 | 0.630 | 0.847 | 0.612 | 0.770 | 400 (116 / 284) | 0 |
+| h Detailed (e fixed) | 1000 | **0.886** | **0.900** | 0.514 | 0.544 | 111 (103 / 8) | 0 |
 | h answer_partial (e fixed) | 1000 | 0.586 | 0.742 | **0.700** | **0.802** | 277 (116 / 161) | 0 |
 
 Means differ from the first rescore by at most ~0.02 per cell. The e agentic
 rerun row (#116) comes from
 `results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-1000-r1`, scored in
 the run itself (not by the rescore); its two empty answers are `tool_error`
-failures. "Refusals 0" counts only short declines; see
-`doc/changes/2026-12-17-block-e-agentic-1000-rerun.md` for the long prose
-declines.
+failures. The e agentic rerun and h rows count long prose declines as
+refusals (#125, `doc/changes/2026-12-19-long-prose-declines.md`); the older
+rows (b, d, f agentic, g) were counted with the short-decline rule only, so
+their refusal counts of long-answer cells are a lower bound.
 
 **Findings.**
 - **The gap to the RAG-NIMBF paper (0.89) is the prompt.** With the
@@ -390,7 +392,7 @@ questions as the wave-4 cells (manifest
 `experiments/transfer/multihop-mcp/h-prompt-1000.yaml`, run dir
 `transfer-multihop-mcp-h-prompt-1000-r1`, table from
 `scripts/analyze_prompt_block.py`). Concise reproduces the e fixed rescore
-(faithfulness 0.630 vs 0.639, AC 0.612 vs 0.601, 399 vs 401 refusals).
+(faithfulness 0.630 vs 0.639, AC 0.612 vs 0.601, 400 vs 401 refusals).
 
 Split by ground truth (117 "Insufficient information" questions, 883
 answerable) and answer length:
@@ -406,25 +408,27 @@ resamples, paired by question; n = questions both cells scored):
 
 | Comparison | Faithfulness | AC all | AC answerable | Refusal rate | Unnecessary refusal rate |
 |---|---|---|---|---|---|
-| Concise → Detailed | +0.264 [0.238, 0.291] (n 828) | −0.100 [−0.120, −0.079] | −0.114 [−0.136, −0.092] | −0.399 [−0.430, −0.368] | −0.320 [−0.352, −0.290] |
-| Concise → answer_partial | −0.004 [−0.031, 0.023] (n 828) | +0.092 [0.070, 0.114] | +0.076 [0.053, 0.099] | −0.122 [−0.146, −0.097] | −0.138 [−0.166, −0.111] |
-| answer_partial → Detailed | +0.303 [0.279, 0.328] (n 964) | −0.189 [−0.210, −0.169] | −0.186 [−0.208, −0.164] | −0.277 [−0.305, −0.250] | −0.182 [−0.207, −0.157] |
+| Concise → Detailed | +0.264 [0.238, 0.291] (n 828) | −0.100 [−0.120, −0.079] | −0.114 [−0.136, −0.092] | −0.289 [−0.317, −0.261] | −0.313 [−0.343, −0.282] |
+| Concise → answer_partial | −0.004 [−0.031, 0.023] (n 828) | +0.092 [0.070, 0.114] | +0.076 [0.053, 0.099] | −0.123 [−0.148, −0.098] | −0.139 [−0.168, −0.112] |
+| answer_partial → Detailed | +0.303 [0.279, 0.328] (n 964) | −0.189 [−0.210, −0.169] | −0.186 [−0.208, −0.164] | −0.166 [−0.190, −0.143] | −0.173 [−0.198, −0.148] |
 
 - **Detailed wins faithfulness and loses correctness.** The +0.26
   faithfulness gain over Concise holds at n = 1000, but answer_correctness
   falls by 0.10 (CI clearly below zero), which block g could not resolve at
-  n = 100. Detailed has no refusals by the classifier (refusal phrase and
-  ≤ 30 words), but on the 117 "Insufficient information" questions most of
-  its answers do decline in prose ("The provided context does not contain
+  n = 100. With the short-decline rule (refusal phrase and ≤ 30 words)
+  Detailed had no refusals, but on the 117 "Insufficient information"
+  questions most of its answers do decline in prose ("The provided context does not contain
   …", "Based on the provided context, there is …") and then restate what
   the context says. Those long declines score faithfulness 0.756 because
   RAGAS finds supported claims in them, and AC only 0.281. The block g
   caveat ("Detailed answers the 12 insufficient questions") is therefore
-  partly a classifier artefact: the refusal count of long-form templates is
-  a lower bound. Faithfulness alone would still pick the wrong template.
+  partly a classifier artefact. Since #125 these long declines count as
+  refusals: Detailed refuses 111 questions (103 correct, 8 unnecessary)
+  instead of 0, and its answered-only faithfulness / AC are 0.900 / 0.544.
+  Faithfulness alone would still pick the wrong template.
 - **answer_partial is the best template for correctness.** AC +0.09 over
-  Concise at equal faithfulness (difference within ±0.03), 122 fewer
-  refusals (unnecessary 283 → 161), and still 116 of 117 correct refusals.
+  Concise at equal faithfulness (difference within ±0.03), 123 fewer
+  refusals (unnecessary 284 → 161), and still 116 of 117 correct refusals.
   Its higher AC on the insufficient subset (0.481 vs 0.267) is wording,
   not behaviour: it refuses with exactly "Insufficient information." (116
   of 117), which matches the ground truth, while Concise says "I cannot

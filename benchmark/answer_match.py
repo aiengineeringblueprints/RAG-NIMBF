@@ -121,17 +121,74 @@ def ground_truth_insufficient(sample: dict) -> bool:
     return "insufficient information" in (sample.get("ground_truth") or "").lower()
 
 
+# Long prose declines (#125): agentic answers decline in a paragraph
+# ("Based on the available evidence, I cannot identify ... Therefore, I cannot
+# answer ...") instead of a short "Insufficient information.". They count as
+# refusals when the decline opens the answer: the first sentence starts with
+# it, after at most an attribution prefix ("Based on the tool results, ").
+_LEAD_PREFIX = r"^(?:(?:based on|according to|given|from|after reviewing) [^,.]{0,120}, )?"
+_LEAD_SOURCE = (r"(?:the )?(?:provided |given |retrieved |available )?"
+                r"(?:corpus|context|documents?|sources?|search results|tool results"
+                r"|passages|excerpts|evidence|information)")
+_LEAD_DECLINE = re.compile(_LEAD_PREFIX + r"(?:" + "|".join((
+    r"i (?:was |am )?(?:unable to|not able to|could not|couldn't|cannot|can't|do not|don't"
+    r"|did not|didn't) (?:\w+ ){0,2}?(?:find|locate|retrieve|identify|confirm|verify"
+    r"|determine|answer|provide|have)\b",
+    # "there is no evidence that X changed" is a negative verdict, not a decline
+    r"there (?:is|are|was|were) no (?:\w+ ){0,2}?(?:information|mention|articles?|documents?"
+    r"|evidence|reports?|data|details?|records?)\b(?! that\b)",
+    rf"{_LEAD_SOURCE} (?:does|do|did) not (?:appear to )?{_VERB}\b",
+    r"insufficient information\b",
+    r"(?:the|this) question cannot be answered\b",
+)) + r")")
+# A contrast inside the opening sentence ("The context does not mention the
+# date, but ...") marks a partial answer, not a decline.
+_LEAD_CONTRAST = re.compile(r"\b(?:but|however|although|though|except)\b")
+# A decline followed by an answer anyway: a general-knowledge fallback, a
+# later "However, ..." partial answer or a final "Answer: X" line that is not
+# itself a decline. Such answers make checkable claims and count as answered.
+_ANSWERS_ANYWAY = re.compile(
+    r"general knowledge|external knowledge|well[- ](?:known|established)|widely known"
+    r"|commonly known|publicly known|known dataset|\bhowever\b"
+    r"|\banswer: ?(?!(?:i|the question|this question|it|there|no|not|none|cannot|insufficient"
+    r"|unknown|unable|not possible)\b)\S"
+)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+
+
+def leads_with_decline(answer: str | None) -> bool:
+    """Return whether ``answer`` opens with a decline and does not answer anyway.
+
+    The first sentence must start with the decline ("I cannot identify ...",
+    "There is no information about ...", "The corpus does not contain ..."),
+    optionally after an attribution prefix, and carry no contrast ("but",
+    "however"). Answers that go on to answer anyway (general knowledge, a
+    later "However, ..." partial answer, a final "Answer: X") do not count.
+    Independent of answer length.
+    """
+    normalized = normalize_answer(answer or "").strip()
+    first = _SENTENCE_END.split(normalized, maxsplit=1)[0]
+    return (_LEAD_DECLINE.search(first) is not None
+            and _LEAD_CONTRAST.search(first) is None
+            and _ANSWERS_ANYWAY.search(normalized) is None)
+
+
 def classify_answer(answer: str | None) -> str:
     """Return ``empty``, ``refusal`` or ``answered`` for a generated answer.
 
-    A pure refusal is short: a long answer that only carries a "the context
-    does not mention X" caveat still makes checkable claims and counts as
-    answered. Used for answered-only RAGAS means and refusal rates.
+    A refusal is either short (at most ``REFUSAL_MAX_WORDS`` words with a
+    refusal phrase anywhere) or a long prose decline that opens with the
+    decline (:func:`leads_with_decline`, #125). A long answer that only
+    carries a "the context does not mention X" caveat, or that declines and
+    then answers anyway, still makes checkable claims and counts as answered.
+    Used for answered-only RAGAS means and refusal rates.
     """
     text = (answer or "").strip()
     if not text:
         return "empty"
     if states_refusal(text) and len(text.split()) <= REFUSAL_MAX_WORDS:
+        return "refusal"
+    if leads_with_decline(text):
         return "refusal"
     return "answered"
 
