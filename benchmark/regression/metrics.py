@@ -20,10 +20,36 @@ RETRIEVAL_PREFIXES = (
     "supporting_fact_coverage@",
 )
 
+# Judge-free per-sample scores in ``custom_scores`` (benchmark.judge_free_metrics,
+# #137). Off by default; when a run records them, compare shows them as
+# diagnostics and criteria may name them, but no default criterion does.
+JUDGE_FREE_METRICS = (
+    "copy_ceiling",
+    "answer_copy_gap",
+    "evidence_recall",
+    "evidence_precision",
+    "evidence_f1",
+    "unattributed_ratio",
+    "sufficient_context_share",
+)
+# Answerability rates over samples the run itself selects (sufficient context,
+# refused answer). A paired comparison on the samples both runs scored would
+# drop exactly the samples whose behaviour changed, so they are reported per
+# run in the summary only, never compared per sample.
+RUN_SELECTED_RATES = ("false_miss_rate", "abstention_precision")
+
 # Per-sample metrics where a lower value is better; every other metric is
 # higher-is-better.
 LOWER_IS_BETTER = frozenset(
-    {"false_refusal", "total_seconds", "ttft_seconds", "estimated_cost_usd", "total_tokens"}
+    {
+        "false_refusal",
+        "total_seconds",
+        "ttft_seconds",
+        "estimated_cost_usd",
+        "total_tokens",
+        "unattributed_ratio",
+        "false_miss_rate",
+    }
 )
 
 
@@ -55,6 +81,9 @@ def sample_metrics(result: Mapping[str, Any], category: str = "unlabeled") -> di
         for name, value in custom.items():
             if name.startswith(RETRIEVAL_PREFIXES):
                 metrics[name] = _number(value)
+    for name in JUDGE_FREE_METRICS:
+        if name in custom:
+            metrics[name] = _number(custom[name])
     refused = float(declines(result.get("answer") or ""))
     metrics["abstained"] = refused if category == "unanswerable" else None
     metrics["false_refusal"] = refused if category == "answerable" else None
@@ -127,24 +156,34 @@ def summarize_run(
     if tokens := _values(per_sample, "total_tokens"):
         cost["total_tokens_mean"] = statistics.fmean(tokens)
 
-    return {
-        "n": len(results),
-        "dimensions": {
-            "correctness": _dimension(
-                means(["answer_correctness", "bert_score_f1"]),
-                "no answer_correctness (RAGAS) or bert_score_f1 scores",
-            ),
-            "faithfulness": _dimension(
-                means(["faithfulness"]), "RAGAS faithfulness not scored (RAGAS disabled?)"
-            ),
-            "retrieval": _dimension(
-                means(retrieval_names),
-                "no gold evidence labels (ground_truth_doc_ids) on answerable samples",
-            ),
-            "abstention": _dimension(
-                abstention, "no unanswerable questions labelled in the question set"
-            ),
-            "latency": _dimension(latency, "no total_seconds recorded"),
-            "cost": _dimension(cost, "adapter reports neither token usage nor cost"),
-        },
+    dimensions: dict[str, Any] = {
+        "correctness": _dimension(
+            means(["answer_correctness", "bert_score_f1"]),
+            "no answer_correctness (RAGAS) or bert_score_f1 scores",
+        ),
+        "faithfulness": _dimension(
+            means(["faithfulness"]), "RAGAS faithfulness not scored (RAGAS disabled?)"
+        ),
+        "retrieval": _dimension(
+            means(retrieval_names),
+            "no gold evidence labels (ground_truth_doc_ids) on answerable samples",
+        ),
+        "abstention": _dimension(
+            abstention, "no unanswerable questions labelled in the question set"
+        ),
+        "latency": _dimension(latency, "no total_seconds recorded"),
+        "cost": _dimension(cost, "adapter reports neither token usage nor cost"),
     }
+    # Diagnostics only: listed when the run recorded them, never required.
+    judge_free = means(JUDGE_FREE_METRICS)
+    for name in RUN_SELECTED_RATES:
+        rates = [
+            value
+            for result in results
+            if (value := _number((result.get("custom_scores") or {}).get(name))) is not None
+        ]
+        if rates:
+            judge_free[name] = statistics.fmean(rates)
+    if judge_free:
+        dimensions["judge_free"] = {"status": "ok", "metrics": judge_free}
+    return {"n": len(results), "dimensions": dimensions}

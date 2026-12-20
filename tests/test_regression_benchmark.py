@@ -620,3 +620,94 @@ def test_criteria_carry_the_bootstrap_settings():
 
     assert (criteria.n_boot, criteria.seed) == (500, 7)
     assert RegressionCriteria.from_mapping(CRITERIA).n_boot == 2000
+
+
+# --------------------------------------------------------------------------
+# Judge-free metrics (#137)
+# --------------------------------------------------------------------------
+
+JUDGE_FREE = {
+    "copy_ceiling": 0.9,
+    "answer_copy_gap": -0.2,
+    "evidence_recall": 0.5,
+    "evidence_precision": 1.0,
+    "evidence_f1": 0.6667,
+    "unattributed_ratio": 0.5,
+    "sufficient_context_share": 1.0,
+}
+
+
+def test_judge_free_metrics_are_per_sample_comparison_metrics():
+    metrics = sample_metrics(_result("q", custom_scores={"bert_score_f1": 0.8, **JUDGE_FREE}))
+
+    for name, value in JUDGE_FREE.items():
+        assert metrics[name] == pytest.approx(value), name
+
+
+def test_default_runs_compare_no_judge_free_metrics():
+    comparison = compare_runs(_run([0.5] * 3), _run([0.6] * 3), criteria=CRITERIA)
+
+    assert not set(JUDGE_FREE) & set(comparison["metrics"])
+    assert "judge_free" not in summarize_run(_run([0.5]))["dimensions"]
+
+
+def test_unattributed_ratio_and_false_miss_rate_are_lower_is_better():
+    from benchmark.regression.metrics import LOWER_IS_BETTER
+
+    assert {"unattributed_ratio", "false_miss_rate"} <= LOWER_IS_BETTER
+    assert "evidence_recall" not in LOWER_IS_BETTER
+
+
+def test_judge_free_metric_works_as_a_guardrail():
+    def run(ratio: float) -> list[dict]:
+        return [
+            _result(f"q{i}", custom_scores={"bert_score_f1": 0.5, "unattributed_ratio": ratio})
+            for i in range(5)
+        ]
+
+    criteria = {"primary": ["bert_score_f1"], "guardrails": {"unattributed_ratio": {"max_worsening": 0.1}}}
+
+    verdict = compare_runs(run(0.1), run(0.4), criteria=criteria)["verdict"]
+
+    assert verdict["decision"] == "reject"
+    assert verdict["breached_guardrails"] == ["unattributed_ratio"]
+
+
+def test_summary_lists_judge_free_metrics_as_diagnostics():
+    results = [
+        _result("a", custom_scores={"evidence_recall": 1.0, "copy_ceiling": 0.8}),
+        _result("b", custom_scores={"evidence_recall": 0.0, "copy_ceiling": 0.6}),
+    ]
+
+    diagnostics = summarize_run(results)["dimensions"]["judge_free"]
+
+    assert diagnostics["status"] == "ok"
+    assert diagnostics["metrics"]["evidence_recall"] == pytest.approx(0.5)
+    assert diagnostics["metrics"]["copy_ceiling"] == pytest.approx(0.7)
+
+
+def test_conditional_answerability_rates_are_not_paired_per_sample():
+    # false_miss_rate / abstention_precision are rates over samples the run
+    # itself selects (sufficient / refused). Pairing on the samples both runs
+    # scored would drop exactly the samples whose behaviour changed.
+    scores = {"false_miss_rate": 1.0, "abstention_precision": 0.0}
+
+    metrics = sample_metrics(_result("q", custom_scores=scores))
+
+    assert "false_miss_rate" not in metrics
+    assert "abstention_precision" not in metrics
+
+
+def test_summary_reports_conditional_answerability_rates_per_run():
+    results = [
+        _result("a", answer=REFUSAL, custom_scores={
+            "sufficient_context_share": 1.0, "false_miss_rate": 1.0, "abstention_precision": 0.0}),
+        _result("b", answer=REFUSAL, custom_scores={
+            "sufficient_context_share": 0.0, "abstention_precision": 1.0}),
+    ]
+
+    diagnostics = summarize_run(results)["dimensions"]["judge_free"]["metrics"]
+
+    assert diagnostics["false_miss_rate"] == pytest.approx(1.0)
+    assert diagnostics["abstention_precision"] == pytest.approx(0.5)
+    assert diagnostics["sufficient_context_share"] == pytest.approx(0.5)

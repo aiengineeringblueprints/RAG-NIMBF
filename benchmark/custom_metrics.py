@@ -104,6 +104,22 @@ def _lcs_length(a: Sequence[str], b: Sequence[str]) -> int:
     return dp[n][m]
 
 
+_WORD_TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+def answer_in_context_support(text: str, contexts: Sequence[str]) -> float:
+    """Share of *text*'s word tokens that occur anywhere in *contexts*.
+
+    Case- and punctuation-insensitive; ``0.0`` for text without word tokens.
+    Backs ``answer_in_context`` and the judge-free context-sufficiency label.
+    """
+    tokens = _WORD_TOKEN.findall((text or "").lower())
+    if not tokens:
+        return 0.0
+    context_tokens = set(_WORD_TOKEN.findall(" ".join(contexts).lower()))
+    return sum(1 for t in tokens if t in context_tokens) / len(tokens)
+
+
 # ── Relevance determination ─────────────────────────────────────────
 
 def determine_relevance(
@@ -490,11 +506,7 @@ def compute_custom_metrics(
         elif is_refusal_answer(ans):
             scores["answer_in_context"] = None
         else:
-            ans_tokens = re.findall(r"[^\W_]+", ans.lower(), re.UNICODE)
-            ctx_tokens = set(
-                re.findall(r"[^\W_]+", " ".join(ctx).lower(), re.UNICODE)
-            )
-            support = sum(1 for t in ans_tokens if t in ctx_tokens) / len(ans_tokens)
+            support = answer_in_context_support(ans, ctx)
             scores["answer_in_context"] = support
             accum.setdefault("answer_in_context", []).append(support)
 

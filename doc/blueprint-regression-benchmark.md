@@ -165,6 +165,7 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
 | Abstention | `abstained` (on unanswerable), `false_refusal` (on answerable) | `benchmark.answer_match.declines` on the answer | `metadata.category` | none |
 | Latency | `total_seconds`, `ttft_seconds` | per-sample wall-clock answer time | — | — |
 | Cost | `estimated_cost_usd`, `total_tokens` | adapter token usage × pricing | — | — |
+| Judge-free diagnostics (opt-in) | `copy_ceiling`, `answer_copy_gap`, `evidence_recall`, `evidence_precision`, `evidence_f1`, `unattributed_ratio`, `sufficient_context_share` (paired); `false_miss_rate`, `abstention_precision` (per run only) | [judge-free-metrics.md](judge-free-metrics.md); listed as dimension `judge_free` only when the runs recorded them | reference answer; `metadata.category` | run embedder (attribution only) |
 
 - 47 TechQA questions appear twice with **conflicting** answerable labels
   (8 in dev = 16 rows, 2 in holdout = 4 rows). Their rows are `ambiguous` (derived when the

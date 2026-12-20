@@ -169,6 +169,16 @@ class BenchmarkConfig:
     # RAGAS metrics to run when ragas_enabled; skipped ones stay None in results.
     ragas_metrics: tuple[str, ...] = RAGAS_METRIC_NAMES
     custom_metrics_enabled: bool = True
+    # Judge-free metrics (#137), computed with the custom metrics; each family
+    # is off by default. See doc/judge-free-metrics.md.
+    copy_ceiling_enabled: bool = False
+    copy_ceiling_max_window_sentences: int = 3
+    evidence_attribution_enabled: bool = False
+    # Cosine at or above which a context sentence supports an answer span.
+    evidence_attribution_threshold: float = 0.75
+    answerability_enabled: bool = False
+    # Share of reference tokens the context must hold to count as sufficient.
+    answerability_sufficiency_threshold: float = 0.8
     # MLflow Tracing: one trace per sample with a single RETRIEVER span (#42).
     mlflow_tracing_enabled: bool = False
     # Output root for new runN directories (issue #66); None = results/
@@ -520,6 +530,11 @@ def validate_benchmark_config(config: BenchmarkConfig) -> BenchmarkConfig:
         raise ValueError("eval_critic_max_workers must be positive")
     if config.eval_critic_max_retries < 0:
         raise ValueError("eval_critic_max_retries must be non-negative")
+    if config.copy_ceiling_max_window_sentences < 1:
+        raise ValueError("copy_ceiling_max_window_sentences must be at least 1")
+    for name in ("evidence_attribution_threshold", "answerability_sufficiency_threshold"):
+        if not 0.0 < getattr(config, name) <= 1.0:
+            raise ValueError(f"{name} must be in (0, 1]")
     unknown_ragas = [m for m in config.ragas_metrics if m not in RAGAS_METRIC_NAMES]
     if unknown_ragas:
         raise ValueError(
@@ -906,6 +921,18 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
     ragas_enabled = _env_bool("RAGAS_ENABLED", True)
     ragas_metrics = parse_ragas_metrics(os.getenv("RAGAS_METRICS", ""))
     custom_metrics_enabled = _env_bool("CUSTOM_METRICS_ENABLED", True)
+    copy_ceiling_enabled = _env_bool("COPY_CEILING_ENABLED", False)
+    copy_ceiling_max_window_sentences = int(
+        os.getenv("COPY_CEILING_MAX_WINDOW_SENTENCES", "3")
+    )
+    evidence_attribution_enabled = _env_bool("EVIDENCE_ATTRIBUTION_ENABLED", False)
+    evidence_attribution_threshold = float(
+        os.getenv("EVIDENCE_ATTRIBUTION_THRESHOLD", "0.75")
+    )
+    answerability_enabled = _env_bool("ANSWERABILITY_ENABLED", False)
+    answerability_sufficiency_threshold = float(
+        os.getenv("ANSWERABILITY_SUFFICIENCY_THRESHOLD", "0.8")
+    )
     mlflow_tracing_enabled = _env_bool("MLFLOW_TRACING_ENABLED", False)
     mlflow_scorers = parse_mlflow_scorers(os.getenv("MLFLOW_SCORERS", ""))
     # Unset = default code scorers (cheap); set-but-empty explicitly turns
@@ -1443,6 +1470,12 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
                     ragas_enabled=ragas_enabled,
                     ragas_metrics=ragas_metrics,
                     custom_metrics_enabled=custom_metrics_enabled,
+                    copy_ceiling_enabled=copy_ceiling_enabled,
+                    copy_ceiling_max_window_sentences=copy_ceiling_max_window_sentences,
+                    evidence_attribution_enabled=evidence_attribution_enabled,
+                    evidence_attribution_threshold=evidence_attribution_threshold,
+                    answerability_enabled=answerability_enabled,
+                    answerability_sufficiency_threshold=answerability_sufficiency_threshold,
                     mlflow_tracing_enabled=mlflow_tracing_enabled,
                     mlflow_scorers=mlflow_scorers,
                     mlflow_code_scorers=mlflow_code_scorers,
