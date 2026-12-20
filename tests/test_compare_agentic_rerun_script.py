@@ -106,8 +106,11 @@ def test_summarise_agentic_counts_long_prose_declines(script):
         _agentic("a", decline, ground_truth="Insufficient information."),
         _agentic("b", decline),
         _agentic("c", "Bob won the race according to the article."),
+        _agentic("d", "The documents do not name the winner directly, but Bob won the race."),
     ]
 
     summary = script.summarise_agentic(samples)
 
+    # Same definition as the refusal classifier (#125): an answer after a
+    # contrast in the first sentence is not a decline.
     assert summary["prose_declines"] == {"all": 2, "on_insufficient": 1, "n_insufficient": 1}
