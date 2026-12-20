@@ -235,6 +235,162 @@ validated into `RegressionCriteria` and recorded in every report.
   difference of identical configs is the noise floor no threshold should
   sit below.
 
+## Radar proposals
+
+The RAG Research Radar (separate repo, `OSWS_Hermes-Agent`) turns papers
+into proposals: one-axis experiment configs, implementation drafts and gap
+notes. This section is the protocol for judging them with this benchmark
+(spec #130, issue #136). A proposal gets a **verdict record**; nothing is
+promoted to `current-best` without one.
+
+### Routing
+
+Where a proposal is evaluated depends on what it changes:
+
+| Proposal type | Example | Route |
+|---|---|---|
+| Pure metric or analysis | a new abstention or grounding score | Rescore existing Blueprint samples (`<config>.samples.json.gz`); no new run |
+| Injectable component (the Blueprint can take it via adapter settings) | reranker, hybrid weighting, top-k | Screen on the internal pipeline, then confirm by injecting it into the Blueprint |
+| Non-injectable, many variants | chunking strategy sweep, prompt families | Screen all variants internally; port only the best one to the Blueprint as one candidate |
+| Small non-injectable port | one prompt change, one retrieval filter | Straight to a Blueprint candidate (`candidate-<name>.yaml`) |
+| Blueprint-only | query refinement, guardrails, Blueprint MCP tools | Blueprint only (the internal pipeline has no equivalent) |
+
+Rules: screening never replaces the Blueprint confirmation, it only picks
+which variant is worth one; every Blueprint candidate still changes one
+component against `baseline.yaml` or `current-best.yaml` (see
+[Protocol](#protocol)).
+
+### Screening funnel
+
+1. Run `experiments/blueprint-regression/screening-baseline.yaml` once per
+   generator/embedder change. It is `baseline.yaml` on the internal adapter
+   with `ragas_enabled: false` (same frozen dev split, corpus, chunking,
+   embedder, top-k, generator, prompt); `tests/test_radar_protocol.py` keeps
+   the two field-for-field equivalent apart from the adapter and RAGAS.
+2. A screening candidate copies `screening-baseline.yaml` and changes one
+   component. Run it on `dev` and compare it against the screening baseline
+   (pass the same run as `--baseline` and `--best`):
+
+   ```bash
+   python -m benchmark.regression compare --split dev \
+     --question-set datasets/blueprint_regression/v1 \
+     --criteria experiments/blueprint-regression/criteria.yaml \
+     --baseline <screening-baseline run>/configs/<config>.json \
+     --best <screening-baseline run>/configs/<config>.json \
+     --candidate <screening candidate run>/configs/<config>.json \
+     --out results/<runN>/regression
+   ```
+
+   Without RAGAS the primary metric is the `bert_score_f1` fallback, so a
+   screening verdict is **provisional** — it decides whether a Blueprint
+   run is worth it, not whether the change is better.
+3. Record the verdict (stage `screen`). Inconclusive or rejected proposals
+   stop here; the record keeps the reason.
+4. Confirmation (stage `confirm`): run the Blueprint candidate on `dev`,
+   compare against the Blueprint baseline/current-best, record it; before
+   promotion, run it once on `holdout` and compare with `--split holdout`
+   (step 7 of the protocol). Screen on dev, confirm once on holdout — never
+   tune on holdout.
+5. Calibrate first: thresholds only mean something above the run-to-run
+   noise floor of identical configs (#69).
+
+### Verdict records
+
+```bash
+python -m benchmark.regression verdict \
+  --comparison results/<runN>/regression/comparison.json \
+  --proposal-id arxiv-2612.27849 --stage screen \
+  --radar-gap hybrid-fusion \
+  --manifest candidate=experiments/blueprint-regression/<candidate>.yaml \
+  --gpu-hours 0.6
+```
+
+- Appends or replaces the record for `(proposal_id, stage)` in
+  `doc/radar/verdicts.json` (version-controlled; the Radar reads it). Each
+  record is validated against `benchmark/regression/verdict.schema.json`.
+- A record holds the verdict (`accepted` / `rejected` / `inconclusive`),
+  whether it is `provisional` (screening on the fallback metric), the
+  primary metric with delta and CI, breached and skipped guardrails, the
+  RAGAS status, the compared runs, manifests and question-set hash, and the compute cost (summed sample
+  seconds, estimated USD, optional GPU hours).
+- `--against best` judges the candidate against `current-best` instead of
+  the baseline.
+- Refused when `compare` could not verify that the runs were scored the
+  same way (`config_check` not `ok`, e.g. matrix runs): an unverifiable
+  comparison gets no verdict.
+
+### RAGAS as an optional closing criterion
+
+Screening and most Blueprint runs skip RAGAS (2–3 h per config). RAGAS is
+added afterwards for the runs that matter, without regenerating answers:
+
+1. `python scripts/rescore_ragas.py <run dir> --corpus <corpus dir>
+   --chunk-size 1000 --chunk-overlap 200` writes `<run dir>/ragas_rescore.json`
+   (faithfulness + answer correctness per sample; contexts are rebuilt from
+   the corpus — whole documents when the run stored no chunk index, which
+   overstates faithfulness, so rescore baseline and candidate the same way).
+2. `compare` picks the sidecar up automatically (`<run dir>/ragas_rescore.json`
+   next to `configs/`). Only a **complete** sidecar is merged; a partial one
+   (missing rows, unrescorable samples, an error entry) is ignored with a
+   warning, so a comparison never mixes RAGAS and fallback rows. The report
+   lists the sidecar status per run (`merged` / `partial` / `absent`).
+3. The verdict record then reports RAGAS as:
+   - `pending` — no RAGAS metric in the comparison yet;
+   - `confirmed` — RAGAS is scored and does not overturn the verdict the
+     other metrics give;
+   - `vetoed` — the change would be accepted on the non-RAGAS metrics, but
+     RAGAS (answer correctness as primary, or the faithfulness guardrail)
+     turns the acceptance into a reject or inconclusive.
+
+### Capability reference
+
+The Radar decides whether an idea is expressible from
+`reference/nimbf-capabilities.md` in its repo. That file is generated, not
+written: `python scripts/capability_summary.py --out
+<radar repo>/reference/nimbf-capabilities.md` reads config knobs, RAG
+system adapters, retrieval strategies, reranker providers, chunking
+strategies, prompt templates, vector stores, dataset/parser adapters and
+metric names from the code and stamps the commit. Regenerate it after
+merging a new capability.
+
+### Ranked backlog
+
+Snapshot of the Radar repo on 2026-12-20 (12 proposal configs, 26
+implementation drafts, 18 gap notes; all drafts are unreviewed). Ranked for
+**this** benchmark (Blueprint on TechQA): cheap and measurable first, then by
+expected effect on the known weak spots (false refusals ~19 % on answerable
+questions, faithfulness), then by Radar screening score. Effort is the
+draft's estimate (S ≈ ≤ 1 day, M ≈ 2–3 days); "BP" = Blueprint repo.
+
+| # | Proposal (Radar id) | Change | Effort | Expected effect (paper) | Route | Blockers |
+|---|---|---|---|---|---|---|
+| 1 | Better Retrievers, Worse Labels (`arxiv-2610.40966`) | abstention audit metric: LLM judge flags "missing evidence" refusals that are actually answerable | S/M | 62–67 % of false misses answered correctly | Pure metric → rescore existing Blueprint samples | judge quality; one small-LLM call per sample |
+| 2 | Copy Ceiling (`2609.24885`) | `answer_vs_copy_gap` metric (ROUGE-L of a context-copy baseline) | S | copy baseline 0.964 vs models 0.022–0.067 below | Pure metric → rescore | approximates the paper's oracle |
+| 3 | Cross-encoder reranker (`2609.38473`, config ready) | `reranker_model: huggingface:<cross-encoder>` vs none | 0 internal; BP S | cross-encoder among the strongest retrieval levers | Screen internally (reranker on `screening-baseline.yaml`), then Blueprint candidate | Blueprint needs a reranker hook (BP draft) |
+| 4 | SEISMOS chunking (`arxiv-2612.17483`) | new LLM-free chunking strategy | S/M; BP S | beats fixed/recursive/semantic chunkers on 5 BEIR sets, 15–23× faster | Non-injectable, few variants → screen internally, port the best | sentence splitter differs from the paper |
+| 5 | Embedding slot values (`arxiv-2612.01982` bge-m3; Nandi 150M/450M) | `embedding_models` swap | 0 (bge-m3); S (`trust_remote_code` opt-in for Nandi) | +3 pp recall@5 hypothesised; Nandi avg 74.22 vs Qwen3-0.6B 69.69 | Screen internally, Blueprint candidate for the winner only (re-index) | Nandi needs the `trust_remote_code` patch; re-index per model |
+| 6 | FinVeriQA independent verification (`arxiv-2611.25071`) | second retrieval + judge checks the answer | NIMBF M; BP S | error catch 35 % → 77 % | Metric part → rescore; answer check is Blueprint-only | extra retrieval per sample; BP identity filters |
+| 7 | Listwise LLM reranking (`arxiv-2611.02550`, `arxiv-2611.22392`, `arxiv-2612.18476`) | `llm:` reranker provider, optional candidate-pool depth | S/M–M each | 4B +3.11 NDCG@10; repair calls 59 % → 14 % | Injectable component → screen internally, confirm in Blueprint | needs an LLM reranker provider (`RERANKER_PROVIDERS` has only `huggingface`); JSON compliance of small LLMs |
+| 8 | R3Trace evidence attribution (`arxiv-2612.18709`) | embedding-cosine attribution metric | M | +12 % evidence F1 (relative) | Pure metric → rescore | proxy, not comparable to the paper's LLM judge |
+| 9 | Vernier evidence selection (`2611.40954`) | context selector stage before generation | M | +2.5–2.8 pp with 50–57 % fewer tokens | Injectable stage → screen internally, then Blueprint | 1.7B selector (GPU); weights id unverified |
+| 10 | Conflict-aware ingestion gate (`arxiv-2611.41367`) | judge drops conflicting documents at ingestion | S/M (BP) | contamination 85 % → 18 % | Blueprint-only | needs a poisoned-corpus variant to measure; ingestion latency |
+| 11 | RAGLog fault localization (`arxiv-2611.03725`) | per-stage fault labels from traces | M; BP S/M | F1 0.73 vs 0.58 | Analysis over existing runs (no verdict) | HTTP/MCP adapters lack span attributes |
+| 12 | Late-interaction reranking (`2609.38473` ColBERT arm, `2612.13986`) | ColBERT/MaxSim reranker | M–L | ColBERTv2 beats dense; int4 loses up to 21 % nDCG@10 | Injectable component → screen internally | checkpoint layout, CPU speed |
+
+Not on the list for this benchmark: OpticalRAG pixel compression
+(`arxiv-2611.13675`; OCR encoder + unverified package, GPU), the index
+deletion check (`arxiv-2611.11010`; tests index updates, not answer quality),
+the generator swap `arxiv-2612.01130` (the Blueprint generator is fixed by
+the reference baseline), and the domain-specific embedding/reranker
+proposals whose datasets are not TechQA (ProSearch, Persian web, code QA,
+biomedical, Italian; `arxiv-2610.41396`, Yalda, denserepr, OpenMed,
+`arxiv-2612.08384`) — they belong in internal experiments on their own
+datasets, not in the Blueprint regression loop.
+
+The Radar operator should check each draft against the current code before
+implementation (several drafts name functions that may not exist); that
+review happens in the Radar repo.
+
 ## Model versions
 
 Model tags are not digest-pinned (Ollama and the OpenAI-compatible server
