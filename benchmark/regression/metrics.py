@@ -49,6 +49,8 @@ LOWER_IS_BETTER = frozenset(
         "total_tokens",
         "unattributed_ratio",
         "false_miss_rate",
+        "context_chars",
+        "reranker_seconds",
     }
 )
 
@@ -90,6 +92,16 @@ def sample_metrics(result: Mapping[str, Any], category: str = "unlabeled") -> di
     metrics["total_seconds"] = _number(result.get("total_seconds"))
     metrics["ttft_seconds"] = _number(result.get("ttft_seconds"))
     metrics["estimated_cost_usd"] = _number(result.get("estimated_cost_usd"))
+    # Context budget handed to the generator and reranker latency (#139):
+    # reported next to the primary metric so a quality gain bought with a
+    # larger context or a slow reranker is visible. total_seconds is the
+    # generation time and does not include reranking.
+    contexts = result.get("contexts")
+    metrics["context_chars"] = (
+        float(sum(len(str(c)) for c in contexts)) if isinstance(contexts, list) else None
+    )
+    diagnostics = result.get("adapter_diagnostics") or {}
+    metrics["reranker_seconds"] = _number(diagnostics.get("reranker_seconds"))
     # Adapters that do not report usage write 0 tokens; that is "unknown".
     metrics["total_tokens"] = _number(result.get("total_tokens")) or None
     return metrics
@@ -149,6 +161,26 @@ def summarize_run(
             "total_seconds_sum": sum(seconds),
         }
         latency.update({f"{k}_mean": v for k, v in means(["ttft_seconds"]).items()})
+    if rerank_seconds := _values(per_sample, "reranker_seconds"):
+        latency["reranker_seconds_mean"] = statistics.fmean(rerank_seconds)
+        latency["reranker_seconds_p95"] = _p95(rerank_seconds)
+
+    context: dict[str, float] = {}
+    if chars := _values(per_sample, "context_chars"):
+        context["context_chars_mean"] = statistics.fmean(chars)
+        context["n_contexts_mean"] = statistics.fmean(
+            float(len(result["contexts"]))
+            for result in results
+            if isinstance(result.get("contexts"), list)
+        )
+    for key in ("reranker_pool_size", "reranker_final_size"):
+        sizes = [
+            value
+            for result in results
+            if (value := _number((result.get("adapter_diagnostics") or {}).get(key))) is not None
+        ]
+        if sizes:
+            context[f"{key}_mean"] = statistics.fmean(sizes)
 
     cost: dict[str, float] = {}
     if costs := _values(per_sample, "estimated_cost_usd"):
@@ -171,6 +203,7 @@ def summarize_run(
         "abstention": _dimension(
             abstention, "no unanswerable questions labelled in the question set"
         ),
+        "context": _dimension(context, "run recorded no retrieved contexts"),
         "latency": _dimension(latency, "no total_seconds recorded"),
         "cost": _dimension(cost, "adapter reports neither token usage nor cost"),
     }

@@ -10,7 +10,8 @@ removed; this adapter is the expand half of expand–contract.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from benchmark.adapters.base import (
@@ -48,6 +49,9 @@ class InternalRagAdapter:
         self._store: Any = None
         self._chunks: list[Any] = []
         self._custom_generator = generator is not None
+        # One loaded model per reranker string: loading a cross-encoder per
+        # question would dominate the measured reranker latency.
+        self._rerankers: dict[str, Any] = {}
 
     @classmethod
     def from_config(
@@ -150,9 +154,12 @@ class InternalRagAdapter:
             return self._bundle.reranker
         if not getattr(config, "reranker_model", None):
             return None
-        from benchmark.reranker import get_reranker
+        model = config.reranker_model
+        if model not in self._rerankers:
+            from benchmark import reranker as reranker_module
 
-        return get_reranker(config.reranker_model)
+            self._rerankers[model] = reranker_module.get_reranker(model)
+        return self._rerankers[model]
 
     def _prompt(self, config: Any):
         if self._bundle.prompt_template is not None:
@@ -233,8 +240,8 @@ class InternalRagAdapter:
             query = expand_query_with_hyde(llm, sample["question"])
 
         docs = self._search(query, config, llm)
-        docs = self._rerank(sample, docs, config)
-        return _to_retrieval_result(docs)
+        docs, diagnostics = self._rerank(sample, docs, config)
+        return _to_retrieval_result(docs, diagnostics)
 
     def generate(
         self,
@@ -277,6 +284,7 @@ class InternalRagAdapter:
             raw_content=result.raw_content,
             raw_reasoning=result.raw_reasoning,
             answer_valid=result.answer_valid,
+            diagnostics=dict(retrieval_result.diagnostics),
         )
 
     def cleanup(self, target: PreparedTarget, config: Any) -> None:
@@ -322,15 +330,58 @@ class InternalRagAdapter:
             mmr_lambda=config.retrieval_mmr_lambda,
         )
 
-    def _rerank(self, sample: dict, docs: list, config: Any) -> list:
+    def _rerank(
+        self, sample: dict, docs: list, config: Any,
+    ) -> tuple[list, dict[str, Any]]:
+        """Re-sort the retrieved pool; return the kept docs and diagnostics.
+
+        Diagnostics record the candidate pool size, the final size and the
+        reranker wall-clock seconds for this question (issue #139).
+        """
         reranker = self._reranker(config)
         if reranker is None:
-            return docs
+            return docs, {}
         from benchmark.tracing import traced_rerank
 
-        return traced_rerank(
+        started = time.perf_counter()
+        reranked = traced_rerank(
             reranker, sample["question"], docs, config.reranker_top_k,
         )
+        elapsed = time.perf_counter() - started
+        return reranked, {
+            "reranker_seconds": elapsed,
+            "reranker_pool_size": len(docs),
+            "reranker_final_size": len(reranked),
+        }
+
+    # ------------------------------------------------------------------
+    # Adapter diagnostics hooks (read by the runner)
+    # ------------------------------------------------------------------
+
+    def diagnostic_stage_timings(
+        self, diagnostics: Mapping[str, Any],
+    ) -> dict[str, float]:
+        seconds = diagnostics.get("reranker_seconds")
+        if seconds is None:
+            return {}
+        return {"rerank": float(seconds)}
+
+    def aggregate_metrics(
+        self, diagnostics: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Run-level reranker summary; ``None`` when no question was reranked."""
+        reranked = [d for d in diagnostics if d and d.get("reranker_seconds") is not None]
+        if not reranked:
+            return None
+        n = len(reranked)
+        seconds = [float(d["reranker_seconds"]) for d in reranked]
+        return {
+            "reranker_questions": n,
+            "reranker_seconds_total": sum(seconds),
+            "reranker_seconds_per_question": sum(seconds) / n,
+            "reranker_pool_size_mean": sum(float(d.get("reranker_pool_size", 0)) for d in reranked) / n,
+            "reranker_final_size_mean": sum(float(d.get("reranker_final_size", 0)) for d in reranked) / n,
+        }
 
 
 def cache_corpus_fingerprint(chunk_source: list[dict]) -> str:
@@ -358,8 +409,11 @@ def target_cache_key(config: Any, corpus_fingerprint: str) -> str:
     )
 
 
-def _to_retrieval_result(docs: list) -> RetrievalResult:
+def _to_retrieval_result(
+    docs: list, diagnostics: Mapping[str, Any] | None = None,
+) -> RetrievalResult:
     return RetrievalResult(
+        diagnostics=dict(diagnostics or {}),
         chunks=tuple(
             RetrievedChunk(
                 text=doc.page_content,

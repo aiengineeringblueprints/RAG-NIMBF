@@ -103,6 +103,9 @@ class RetrievalResult:
     chunks: tuple[RetrievedChunk, ...] = ()
     total_seconds: float = 0.0
     raw_response: Any = None
+    # Per-sample adapter diagnostics of the retrieval step (e.g. reranker
+    # pool size and seconds); generate() carries them into its result.
+    diagnostics: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def contexts(self) -> list[str]:

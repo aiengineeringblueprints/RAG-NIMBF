@@ -630,6 +630,7 @@ def validate_benchmark_config(config: BenchmarkConfig) -> BenchmarkConfig:
     ):
         if value is None or int(value) <= 0:
             raise ValueError(f"{name} must be a positive integer")
+    _validate_reranker(config)
     for value, name in (
         (
             config.rag_managed_request_timeout_seconds,
@@ -694,6 +695,29 @@ def validate_benchmark_config(config: BenchmarkConfig) -> BenchmarkConfig:
 
 ENTERPRISE_RAG_MCP_PROMPT_KEYS = ("rag_source", "rag_summary", "rag_weekly_report")
 ENTERPRISE_RAG_MCP_RETRIEVAL_MODES = ("context", "tool", "none")
+
+
+def _validate_reranker(config: BenchmarkConfig) -> None:
+    """Reranker provider and candidate pool (spec #131, issue #139).
+
+    The pool is the ``retrieval_top_k`` retrieved chunks; the reranker keeps
+    ``reranker_top_k`` of them. A final size above the pool cannot be filled
+    and signals a misconfigured comparison. Without a reranker both rules are
+    moot (``reranker_top_k`` is then ignored).
+    """
+    if not config.reranker_model:
+        return
+    from benchmark.reranker import validate_reranker_model
+
+    validate_reranker_model(config.reranker_model)
+    if config.reranker_top_k is None or int(config.reranker_top_k) <= 0:
+        raise ValueError("reranker_top_k must be a positive integer")
+    if config.reranker_top_k > config.retrieval_top_k:
+        raise ValueError(
+            f"reranker_top_k ({config.reranker_top_k}) must not exceed "
+            f"retrieval_top_k ({config.retrieval_top_k}): the reranker re-sorts "
+            "the retrieval_top_k candidates (the pool) and keeps reranker_top_k"
+        )
 
 
 def _validate_enterprise_rag_mcp(config: BenchmarkConfig) -> None:

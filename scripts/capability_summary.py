@@ -44,7 +44,7 @@ from benchmark.orchestration.matrix import MATRIX_ALIASES
 from benchmark.parsing import PARSER_ADAPTER_REGISTRY
 from benchmark.prompt_templates import BUILTIN_TEMPLATES
 from benchmark.regression.metrics import RETRIEVAL_PREFIXES
-from benchmark.reranker import RERANKER_PROVIDERS
+from benchmark.reranker import reranker_providers
 from benchmark.retrieval import available_vector_store_backends
 from config import RAGAS_METRIC_NAMES, RETRIEVAL_STRATEGIES, BenchmarkConfig
 
@@ -125,7 +125,7 @@ def _axes() -> list[tuple[str, str, str]]:
         ("Query-Transformation", "HyDE on/off; multi-hop follow-up queries (see Retrieval)", _knobs("retrieval_use_hyde")),
         (
             "Reranking",
-            f"none or cross-encoder `<provider>:<model>` with provider {_code(RERANKER_PROVIDERS)}",
+            f"none or cross-encoder `<provider>:<model>` with provider {_code(reranker_providers())}",
             _knobs("reranker_"),
         ),
         ("Prompting", _code(sorted(BUILTIN_TEMPLATES)), _knobs("prompt_", "llm_answer_")),

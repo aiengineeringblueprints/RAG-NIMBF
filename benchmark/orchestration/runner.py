@@ -365,6 +365,7 @@ def _run_single_benchmark_impl(
                                     ),
                                     total_seconds=retrieval_result.total_seconds,
                                     answer_valid=True,
+                                    diagnostics=dict(retrieval_result.diagnostics),
                                 )
                             else:
                                 adapter_result = generate_adapter(
