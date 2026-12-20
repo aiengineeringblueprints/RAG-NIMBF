@@ -1956,3 +1956,57 @@ class TestJudgeFreeMetricsSettings:
     def test_out_of_range_values_rejected(self, field, value):
         with pytest.raises(ValueError, match=field):
             validate_benchmark_config(_make_config(**{field: value}))
+
+
+# ---------------------------------------------------------------------------
+# Reranker candidate pool and provider check (#139)
+# ---------------------------------------------------------------------------
+
+class TestRerankerPoolValidation:
+    def test_reranker_top_k_above_retrieval_top_k_is_rejected(self):
+        cfg = _make_config(
+            retrieval_top_k=5,
+            reranker_model="huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2",
+            reranker_top_k=6,
+        )
+        with pytest.raises(ValueError, match=r"reranker_top_k \(6\).*retrieval_top_k \(5\)"):
+            validate_benchmark_config(cfg)
+
+    def test_reranker_top_k_equal_to_the_pool_is_allowed(self):
+        cfg = _make_config(
+            retrieval_top_k=5,
+            reranker_model="huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2",
+            reranker_top_k=5,
+        )
+        assert validate_benchmark_config(cfg) is cfg
+
+    def test_pool_rule_ignored_without_reranker(self):
+        cfg = _make_config(retrieval_top_k=2, reranker_model=None, reranker_top_k=3)
+        assert validate_benchmark_config(cfg) is cfg
+
+    def test_reranker_top_k_must_be_positive(self):
+        cfg = _make_config(
+            reranker_model="huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2",
+            reranker_top_k=0,
+        )
+        with pytest.raises(ValueError, match="reranker_top_k"):
+            validate_benchmark_config(cfg)
+
+    def test_unknown_reranker_provider_fails_at_config_time(self):
+        cfg = _make_config(reranker_model="cohere:rerank-v3", reranker_top_k=3)
+        with pytest.raises(ValueError, match=r"Unsupported reranker provider 'cohere'.*'huggingface'"):
+            validate_benchmark_config(cfg)
+
+    def test_manifest_with_oversized_reranker_top_k_is_rejected(self):
+        from benchmark.orchestration.matrix import ExperimentSpec, build_configs_from_spec
+
+        spec = ExperimentSpec(
+            name="pool", dataset={}, settings={},
+            matrix={
+                "retrieval_top_k": [4],
+                "reranker_models": ["huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2"],
+                "reranker_top_k": [8],
+            },
+        )
+        with pytest.raises(ValueError, match="reranker_top_k"):
+            build_configs_from_spec(spec, base_configs=[_make_config()])

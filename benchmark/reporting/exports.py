@@ -180,6 +180,13 @@ def _write_split_report(report: dict, filepath: Path) -> None:
     tmp.replace(filepath)
 
 
+def inline_sample_contexts(samples: list[dict] | None, contexts: list[str]) -> None:
+    """Expand a sidecar's ``context_ids`` back into ``contexts``, in place."""
+    for sample in samples or []:
+        if "context_ids" in sample:
+            sample["contexts"] = [contexts[i] for i in sample.pop("context_ids")]
+
+
 def load_json_report(filepath: Path) -> dict:
     """Load a benchmark report with ``per_sample`` inlined in every result.
 
@@ -195,9 +202,7 @@ def load_json_report(filepath: Path) -> dict:
     for result, samples in zip(report["results"], payload["results"]):
         if samples is None:
             continue
-        for sample in samples:
-            if "context_ids" in sample:
-                sample["contexts"] = [contexts[i] for i in sample.pop("context_ids")]
+        inline_sample_contexts(samples, contexts)
         result["per_sample"] = samples
     return report
 

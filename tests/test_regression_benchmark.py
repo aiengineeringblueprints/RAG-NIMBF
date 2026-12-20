@@ -711,3 +711,74 @@ def test_summary_reports_conditional_answerability_rates_per_run():
     assert diagnostics["false_miss_rate"] == pytest.approx(1.0)
     assert diagnostics["abstention_precision"] == pytest.approx(0.5)
     assert diagnostics["sufficient_context_share"] == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# Context budget and reranker latency next to the primary metric (#139)
+# ---------------------------------------------------------------------------
+
+def test_sample_metrics_measure_the_context_handed_to_the_generator():
+    metrics = sample_metrics(_result("q", contexts=["abcd", "ef"]))
+
+    assert metrics["context_chars"] == pytest.approx(6.0)
+    assert "n_contexts" not in metrics  # a size, not a better/worse metric
+
+
+def test_sample_metrics_without_recorded_contexts_leave_context_chars_unscored():
+    assert sample_metrics(_result("q"))["context_chars"] is None
+
+
+def test_sample_metrics_read_reranker_seconds_from_adapter_diagnostics():
+    reranked = _result("q", adapter_diagnostics={"reranker_seconds": 0.25})
+
+    assert sample_metrics(reranked)["reranker_seconds"] == pytest.approx(0.25)
+    assert sample_metrics(_result("q"))["reranker_seconds"] is None
+
+
+def test_context_size_and_reranker_seconds_are_lower_is_better():
+    from benchmark.regression.metrics import LOWER_IS_BETTER
+
+    assert {"context_chars", "reranker_seconds"} <= LOWER_IS_BETTER
+
+
+def test_summary_reports_the_context_budget_and_reranker_latency():
+    results = [
+        _result("a1", contexts=["x" * 10, "y" * 20],
+                adapter_diagnostics={"reranker_seconds": 0.1, "reranker_pool_size": 50,
+                                     "reranker_final_size": 2}),
+        _result("a2", contexts=["z" * 30],
+                adapter_diagnostics={"reranker_seconds": 0.3, "reranker_pool_size": 50,
+                                     "reranker_final_size": 1}),
+    ]
+
+    dims = summarize_run(results)["dimensions"]
+
+    context = dims["context"]["metrics"]
+    assert context["context_chars_mean"] == pytest.approx(30.0)
+    assert context["n_contexts_mean"] == pytest.approx(1.5)
+    assert context["reranker_pool_size_mean"] == pytest.approx(50.0)
+    assert context["reranker_final_size_mean"] == pytest.approx(1.5)
+    latency = dims["latency"]["metrics"]
+    assert latency["reranker_seconds_mean"] == pytest.approx(0.2)
+    assert latency["reranker_seconds_p95"] == pytest.approx(0.3)
+
+
+def test_summary_context_dimension_is_unavailable_without_contexts():
+    dims = summarize_run([_result("q")])["dimensions"]
+
+    assert dims["context"]["status"] == "unavailable"
+    assert "reranker_seconds_mean" not in dims["latency"]["metrics"]
+
+
+def test_samples_sidecar_results_carry_their_contexts(tmp_path):
+    from benchmark.regression.runs import load_run_results
+
+    path = tmp_path / "run.samples.json.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as fh:
+        json.dump({"format": 1, "contexts": ["first", "second"],
+                   "results": [[{"question": "q", "context_ids": [1, 0, 1]}]]}, fh)
+
+    (sample,) = load_run_results(path)
+
+    assert sample["contexts"] == ["second", "first", "second"]
+    assert "context_ids" not in sample

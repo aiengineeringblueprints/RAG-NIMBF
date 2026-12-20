@@ -59,8 +59,8 @@ Details: [Benchmark_Your_Parser.md](Benchmark_Your_Parser.md).
 | `RETRIEVAL_USE_HYDE` | Set to `true` to rewrite the question into a hypothetical document before retrieval (HyDE). |
 | `RETRIEVAL_MULTIHOP` | Set to `true` for iterative multi-hop retrieval: an LLM generates follow-up questions from the first-round contexts and retrieves again. |
 | `RETRIEVAL_MULTIHOP_ROUNDS` | Total retrieval rounds when `RETRIEVAL_MULTIHOP=true`; defaults to `1` (one follow-up round). |
-| `RERANKER_MODELS` | Comma-separated reranker models applied after retrieval (empty disables reranking). |
-| `RERANKER_TOP_K` | Number of passages kept after reranking; defaults to `3`. |
+| `RERANKER_MODELS` | Comma-separated reranker models `<provider>:<model>[@<revision>]` applied after retrieval (empty disables reranking). Built-in provider: `huggingface` (sentence-transformers CrossEncoder); unknown prefixes are rejected at config load. |
+| `RERANKER_TOP_K` | Number of passages kept after reranking; defaults to `3`. The reranker re-sorts the `RETRIEVAL_TOP_K` retrieved passages (the pool), so `RERANKER_TOP_K` must not exceed `RETRIEVAL_TOP_K`. |
 
 Multi-hop details: [multihop-retrieval.md](multihop-retrieval.md). Hybrid
 retrieval background: `doc/changes/2026-11-06-hybrid-retrieval.md`.

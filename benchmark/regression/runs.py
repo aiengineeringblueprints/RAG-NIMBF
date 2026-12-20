@@ -37,7 +37,12 @@ def load_run_results(path: str | Path) -> list[dict[str, Any]]:
     path = Path(path)
     if path.name.endswith(".samples.json.gz"):
         with gzip.open(path, "rt", encoding="utf-8") as fh:
-            per_result = json.load(fh)["results"]
+            payload = json.load(fh)
+        from benchmark.reporting.exports import inline_sample_contexts
+
+        per_result = payload["results"]
+        for samples in per_result:
+            inline_sample_contexts(samples, payload.get("contexts") or [])
     else:
         from benchmark.reporting.exports import load_json_report
 

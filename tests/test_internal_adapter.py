@@ -292,3 +292,94 @@ def test_prepare_uses_shared_index_cache_key():
         vector_db_backend=config.vector_db_backend,
     )
     assert target.metadata["cache_key"] == expected
+
+
+# ---------------------------------------------------------------------------
+# Reranker candidate pool, timing and model caching (#139)
+# ---------------------------------------------------------------------------
+
+class _ReverseReranker:
+    """Reverses the candidate order; deterministic stand-in for a model."""
+
+    def __init__(self) -> None:
+        self.pools: list[int] = []
+
+    def rerank(self, query, documents, top_k):
+        self.pools.append(len(documents))
+        return list(reversed(documents))[:top_k]
+
+
+def _reranking_adapter(reranker) -> InternalRagAdapter:
+    adapter = InternalRagAdapter(generator=stub_generator)
+    adapter.set_components(ComponentBundle(embedder=_StubEmbedder(), reranker=reranker))
+    return adapter
+
+
+def test_reranker_receives_the_retrieval_pool_and_returns_the_final_size():
+    reranker = _ReverseReranker()
+    adapter = _reranking_adapter(reranker)
+    config = InternalConfig(retrieval_top_k=2, reranker_model="huggingface:stub", reranker_top_k=1)
+    target = prepare_adapter(adapter, config, [], corpus=CORPUS)
+
+    retrieval = retrieve_adapter(adapter, target, SAMPLE, config)
+
+    assert reranker.pools == [2]
+    assert len(retrieval.chunks) == 1
+    assert "Amazon" in retrieval.chunks[0].text  # reversed: weaker hit first
+    diagnostics = retrieval.diagnostics
+    assert diagnostics["reranker_pool_size"] == 2
+    assert diagnostics["reranker_final_size"] == 1
+    assert diagnostics["reranker_seconds"] >= 0.0
+
+
+def test_generation_output_carries_reranker_diagnostics_and_stage_timing():
+    from benchmark.adapters import adapter_aggregate_metrics, adapter_stage_timings
+
+    adapter = _reranking_adapter(_ReverseReranker())
+    config = InternalConfig(retrieval_top_k=2, reranker_model="huggingface:stub", reranker_top_k=1)
+    target = prepare_adapter(adapter, config, [], corpus=CORPUS)
+
+    output = generate_adapter(adapter, target, SAMPLE, config)
+
+    assert len(output.contexts) == 1
+    assert output.diagnostics["reranker_pool_size"] == 2
+    timings = adapter_stage_timings(adapter, output.diagnostics)
+    assert set(timings) == {"rerank"}
+    assert timings["rerank"] == output.diagnostics["reranker_seconds"]
+
+    summary = adapter_aggregate_metrics(adapter, [
+        {"reranker_seconds": 0.2, "reranker_pool_size": 50, "reranker_final_size": 12},
+        {"reranker_seconds": 0.4, "reranker_pool_size": 48, "reranker_final_size": 12},
+    ])
+    assert summary["reranker_seconds_per_question"] == pytest.approx(0.3)
+    assert summary["reranker_seconds_total"] == pytest.approx(0.6)
+    assert summary["reranker_pool_size_mean"] == pytest.approx(49)
+    assert summary["reranker_final_size_mean"] == pytest.approx(12)
+    assert summary["reranker_questions"] == 2
+
+
+def test_no_reranker_means_no_reranker_diagnostics():
+    from benchmark.adapters import adapter_aggregate_metrics, adapter_stage_timings
+
+    adapter = make_adapter()
+    config = InternalConfig(retrieval_top_k=2)
+    target = prepare_adapter(adapter, config, [], corpus=CORPUS)
+
+    output = generate_adapter(adapter, target, SAMPLE, config)
+
+    assert len(output.contexts) == 2
+    assert dict(output.diagnostics) == {}
+    assert adapter_stage_timings(adapter, output.diagnostics) == {}
+    assert adapter_aggregate_metrics(adapter, [{}, {}]) is None
+
+
+def test_configured_reranker_model_is_loaded_once_per_run():
+    adapter = make_adapter()
+    config = InternalConfig(retrieval_top_k=2, reranker_model="huggingface:stub", reranker_top_k=1)
+    target = prepare_adapter(adapter, config, [], corpus=CORPUS)
+
+    with patch("benchmark.reranker.get_reranker", return_value=_ReverseReranker()) as factory:
+        retrieve_adapter(adapter, target, SAMPLE, config)
+        retrieve_adapter(adapter, target, SAMPLE, config)
+
+    factory.assert_called_once_with("huggingface:stub")

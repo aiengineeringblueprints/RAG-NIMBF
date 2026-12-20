@@ -163,7 +163,8 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
 | Faithfulness | `faithfulness` | RAGAS faithfulness of the answer against the retrieved contexts | none | critic LLM |
 | Retrieval | `hit@k`, `recall@k`, `ndcg@k`, `relevant_sentence_recall`, `supporting_fact_coverage@k` | gold-document metrics (`custom_retrieval_metrics_mode: gold_doc`) | gold document IDs; RAGBench relevant sentence keys | none |
 | Abstention | `abstained` (on unanswerable), `false_refusal` (on answerable) | `benchmark.answer_match.declines` on the answer | `metadata.category` | none |
-| Latency | `total_seconds`, `ttft_seconds` | per-sample wall-clock answer time | — | — |
+| Latency | `total_seconds`, `ttft_seconds`, `reranker_seconds` | per-sample wall-clock answer time (generation only); reranker wall-clock seconds from the adapter diagnostics (summary: `reranker_seconds_mean`/`_p95`) | — | — |
+| Context budget | `context_chars` (paired); summary `context_chars_mean`, `n_contexts_mean`, `reranker_pool_size_mean`, `reranker_final_size_mean` | characters / chunks handed to the generator, reranker pool and final size (#139) | — | — |
 | Cost | `estimated_cost_usd`, `total_tokens` | adapter token usage × pricing | — | — |
 | Judge-free diagnostics (opt-in) | `copy_ceiling`, `answer_copy_gap`, `evidence_recall`, `evidence_precision`, `evidence_f1`, `unattributed_ratio`, `sufficient_context_share` (paired); `false_miss_rate`, `abstention_precision` (per run only) | [judge-free-metrics.md](judge-free-metrics.md); listed as dimension `judge_free` only when the runs recorded them | reference answer; `metadata.category` | run embedder (attribution only) |
 
@@ -295,6 +296,54 @@ component against `baseline.yaml` or `current-best.yaml` (see
 5. Calibrate first: thresholds only mean something above the run-to-run
    noise floor of identical configs (#69).
 
+### Reranker pilot
+
+Issue #139 (spec #131) answers #23: does a cross-encoder bring the relevant
+chunks into the top-k at the same small context budget? Four screening
+candidates, each `screening-baseline.yaml` with one component changed — the
+reranker (`tests/test_reranker_pilot.py` asserts it):
+
+| Manifest | Reranker (`huggingface:`, revision pinned) | Size | License |
+|---|---|---|---|
+| `screening-baseline.yaml` | none (control arm) | — | — |
+| `screening-reranker-minilm.yaml` | `cross-encoder/ms-marco-MiniLM-L6-v2` | 22M | apache-2.0 |
+| `screening-reranker-bge-v2-m3.yaml` | `BAAI/bge-reranker-v2-m3` | 568M | apache-2.0 |
+| `screening-reranker-qwen3-0.6b.yaml` | `Qwen/Qwen3-Reranker-0.6B` | 0.6B | apache-2.0 |
+| `screening-reranker-mxbai-large-v2.yaml` | `mixedbread-ai/mxbai-rerank-large-v2` | 1.5B | apache-2.0 |
+
+- **Pool and final size**: the reranker re-sorts `retrieval_top_k: 50`
+  candidates (= `retrieval_fetch_k`) and keeps `reranker_top_k: 12`, the 12
+  chunks the baseline hands the generator. The context budget is equal; only
+  the choice of chunks changes. `config_check` therefore lists three changed
+  fields (`reranker_model`, `reranker_top_k`, `retrieval_top_k`) — together
+  they are the reranker component. Configs with `reranker_top_k >
+  retrieval_top_k` or an unknown provider prefix are rejected at load time.
+- **Model string**: `<provider>:<model>[@<revision>]`; the revision pins the
+  Hub commit. New reranker kinds (MaxSim, listwise LLM) register another
+  provider prefix (`benchmark.reranker.register_reranker_provider`).
+- **What to read**: next to the primary metric (`bert_score_f1`, RAGAS off),
+  `hit@k`, `relevant_sentence_recall` (when the dataset has sentence keys),
+  `context_chars`, and the reranker latency. `total_seconds` is generation
+  time only; reranker cost is `reranker_seconds` per question (summary
+  `latency.reranker_seconds_mean`/`_p95`; run metadata
+  `adapter_metrics.reranker_seconds_per_question`, stage timing `rerank`).
+  The model is loaded once per run, so the seconds measure scoring, not
+  loading.
+- **Run on the Spark** (human step), one run per arm, then compare each
+  against the screening-baseline run as in the funnel above and record a
+  `screen` verdict per arm:
+
+  ```bash
+  for arm in minilm bge-v2-m3 qwen3-0.6b mxbai-large-v2; do
+    python -m benchmark.worker run \
+      experiments/blueprint-regression/screening-reranker-$arm.yaml \
+      --keep-going --run-dir results/<runN>
+  done
+  ```
+
+  The go/no-go answer for #23 is the best arm's verdict plus its
+  `reranker_seconds_mean` against the latency guardrail.
+
 ### Verdict records
 
 ```bash
@@ -376,11 +425,11 @@ draft's estimate (S ≈ ≤ 1 day, M ≈ 2–3 days); "BP" = Blueprint repo.
 |---|---|---|---|---|---|---|
 | 1 | Better Retrievers, Worse Labels (`arxiv-2610.40966`) | abstention audit metric: LLM judge flags "missing evidence" refusals that are actually answerable | S/M | 62–67 % of false misses answered correctly | Pure metric → rescore existing Blueprint samples | judge quality; one small-LLM call per sample |
 | 2 | Copy Ceiling (`2609.24885`) | `answer_vs_copy_gap` metric (ROUGE-L of a context-copy baseline) | S | copy baseline 0.964 vs models 0.022–0.067 below | Pure metric → rescore | approximates the paper's oracle |
-| 3 | Cross-encoder reranker (`2609.38473`, config ready) | `reranker_model: huggingface:<cross-encoder>` vs none | 0 internal; BP S | cross-encoder among the strongest retrieval levers | Screen internally (reranker on `screening-baseline.yaml`), then Blueprint candidate | Blueprint needs a reranker hook (BP draft) |
+| 3 | Cross-encoder reranker (`2609.38473`, config ready) | `reranker_model: huggingface:<cross-encoder>` vs none | 0 internal; BP S | cross-encoder among the strongest retrieval levers | Screen internally: [Reranker pilot](#reranker-pilot) manifests (#139), then Blueprint candidate | Blueprint needs a reranker hook (BP draft) |
 | 4 | SEISMOS chunking (`arxiv-2612.17483`) | new LLM-free chunking strategy | S/M; BP S | beats fixed/recursive/semantic chunkers on 5 BEIR sets, 15–23× faster | Non-injectable, few variants → screen internally, port the best | sentence splitter differs from the paper |
 | 5 | Embedding slot values (`arxiv-2612.01982` bge-m3; Nandi 150M/450M) | `embedding_models` swap | 0 (bge-m3); S (`trust_remote_code` opt-in for Nandi) | +3 pp recall@5 hypothesised; Nandi avg 74.22 vs Qwen3-0.6B 69.69 | Screen internally, Blueprint candidate for the winner only (re-index) | Nandi needs the `trust_remote_code` patch; re-index per model |
 | 6 | FinVeriQA independent verification (`arxiv-2611.25071`) | second retrieval + judge checks the answer | NIMBF M; BP S | error catch 35 % → 77 % | Metric part → rescore; answer check is Blueprint-only | extra retrieval per sample; BP identity filters |
-| 7 | Listwise LLM reranking (`arxiv-2611.02550`, `arxiv-2611.22392`, `arxiv-2612.18476`) | `llm:` reranker provider, optional candidate-pool depth | S/M–M each | 4B +3.11 NDCG@10; repair calls 59 % → 14 % | Injectable component → screen internally, confirm in Blueprint | needs an LLM reranker provider (`RERANKER_PROVIDERS` has only `huggingface`); JSON compliance of small LLMs |
+| 7 | Listwise LLM reranking (`arxiv-2611.02550`, `arxiv-2611.22392`, `arxiv-2612.18476`) | `llm:` reranker provider, optional candidate-pool depth | S/M–M each | 4B +3.11 NDCG@10; repair calls 59 % → 14 % | Injectable component → screen internally, confirm in Blueprint | needs an LLM reranker provider (register one with `benchmark.reranker.register_reranker_provider`; built in is only `huggingface`); JSON compliance of small LLMs |
 | 8 | R3Trace evidence attribution (`arxiv-2612.18709`) | embedding-cosine attribution metric | M | +12 % evidence F1 (relative) | Pure metric → rescore | proxy, not comparable to the paper's LLM judge |
 | 9 | Vernier evidence selection (`2611.40954`) | context selector stage before generation | M | +2.5–2.8 pp with 50–57 % fewer tokens | Injectable stage → screen internally, then Blueprint | 1.7B selector (GPU); weights id unverified |
 | 10 | Conflict-aware ingestion gate (`arxiv-2611.41367`) | judge drops conflicting documents at ingestion | S/M (BP) | contamination 85 % → 18 % | Blueprint-only | needs a poisoned-corpus variant to measure; ingestion latency |
