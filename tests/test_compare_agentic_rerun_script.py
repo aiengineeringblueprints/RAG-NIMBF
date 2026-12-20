@@ -106,7 +106,7 @@ def test_summarise_agentic_counts_long_prose_declines(script):
         _agentic("a", decline, ground_truth="Insufficient information."),
         _agentic("b", decline),
         _agentic("c", "Bob won the race according to the article."),
-        _agentic("d", "The documents do not name the winner directly, but Bob won the race."),
+        _agentic("d", "The documents do not contain the full results, but Bob won the race."),
     ]
 
     summary = script.summarise_agentic(samples)
