@@ -10,6 +10,7 @@ removed; this adapter is the expand half of expand–contract.
 from __future__ import annotations
 
 import logging
+import statistics
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -373,15 +374,18 @@ class InternalRagAdapter:
         reranked = [d for d in diagnostics if d and d.get("reranker_seconds") is not None]
         if not reranked:
             return None
-        n = len(reranked)
         seconds = [float(d["reranker_seconds"]) for d in reranked]
-        return {
-            "reranker_questions": n,
+        summary: dict[str, Any] = {
+            "reranker_questions": len(reranked),
             "reranker_seconds_total": sum(seconds),
-            "reranker_seconds_per_question": sum(seconds) / n,
-            "reranker_pool_size_mean": sum(float(d.get("reranker_pool_size", 0)) for d in reranked) / n,
-            "reranker_final_size_mean": sum(float(d.get("reranker_final_size", 0)) for d in reranked) / n,
+            "reranker_seconds_per_question": statistics.fmean(seconds),
         }
+        # Missing sizes are left out of the mean, never counted as 0.
+        for key in ("reranker_pool_size", "reranker_final_size"):
+            sizes = [float(d[key]) for d in reranked if d.get(key) is not None]
+            if sizes:
+                summary[f"{key}_mean"] = statistics.fmean(sizes)
+        return summary
 
 
 def cache_corpus_fingerprint(chunk_source: list[dict]) -> str:

@@ -61,7 +61,8 @@ committed against the screening baseline.
   `reranker_pool_size_mean`, `reranker_final_size_mean`); `latency` adds
   `reranker_seconds_mean`/`_p95`.
 - `load_run_results` on a `*.samples.json.gz` sidecar now inlines the
-  contexts (`context_ids` → `contexts`), as `load_json_report` already did.
+  contexts (`context_ids` → `contexts`), as `load_json_report` already did;
+  both use the new `benchmark.reporting.exports.inline_sample_contexts`.
 
 ### Pilot manifests (`experiments/blueprint-regression/screening-reranker-*.yaml`)
 - `minilm` (cross-encoder/ms-marco-MiniLM-L6-v2), `bge-v2-m3`,
@@ -71,6 +72,19 @@ committed against the screening baseline.
 - Each is `screening-baseline.yaml` with pool `retrieval_top_k: 50` and
   `reranker_top_k: 12` (= the baseline's 12 chunks: equal context budget).
   The no-reranker arm is the existing screening baseline.
+- Why one manifest per arm instead of the single matrix asked for in spec
+  #131 story 4: the matrix is a cartesian product, so the no-reranker arm
+  would also get `retrieval_top_k: 50` and hand the generator 50 chunks
+  instead of 12 (unequal context budget); and `python -m benchmark.regression
+  compare` maps a report to its config only for single-config runs
+  (`find_run_config` returns `None` for matrix runs, leaving `config_check`
+  unverified). Separate manifests keep each arm a one-component change that
+  the regression comparison can verify.
+- `generation_context_k` stays a separate field (spec #131) and is still only
+  read by the RAGFlow adapter; the internal pipeline hands the generator all
+  final chunks. Applying it to the internal adapter now would cut the
+  screening baseline's 12 chunks to the default 6 and break comparability with
+  existing runs, so the equal budget is set through `reranker_top_k` instead.
 
 ### Docs
 - `doc/blueprint-regression-benchmark.md`: new section "Reranker pilot",
