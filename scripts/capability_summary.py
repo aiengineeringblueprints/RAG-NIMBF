@@ -12,6 +12,9 @@ Usage::
 
     python scripts/capability_summary.py --out <radar-repo>/reference/nimbf-capabilities.md
 
+Open gap notes of the Radar (``vault/Gaps/``, found next to ``reference/`` or
+given with ``--gaps-dir``) are listed as "Not expressible today".
+
 RAG adapter plugins listed in ``RAG_ADAPTER_MODULES`` (env or ``.env``) are
 imported first, as the benchmark does, so they appear when importable.
 """
@@ -25,6 +28,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -150,8 +155,51 @@ def _axes() -> list[tuple[str, str, str]]:
     ]
 
 
-def render_capability_summary(*, commit: str, branch: str, date: str) -> str:
-    """Return the Markdown capability summary for the given source revision."""
+CLOSED_GAP_STATUSES = ("closed", "shipped", "done", "wontfix")
+
+
+def read_gap_notes(gaps_dir: Path) -> list[dict]:
+    """Open gap notes (``vault/Gaps/<gap>.md`` frontmatter) of the Radar repo."""
+    gaps = []
+    for path in sorted(gaps_dir.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        if not text.startswith("---"):
+            continue  # the Gaps.md index has no frontmatter
+        meta = yaml.safe_load(text.split("---", 2)[1]) or {}
+        if str(meta.get("status", "open")).lower() in CLOSED_GAP_STATUSES:
+            continue
+        gaps.append({
+            "file": f"vault/Gaps/{path.name}",
+            "title": meta.get("title") or path.stem,
+            "axis": meta.get("axis", ""),
+            "papers": meta.get("papers", ""),
+        })
+    return gaps
+
+
+def _gap_section(gaps: list[dict]) -> list[str]:
+    if not gaps:
+        return []
+    return [
+        "## Not expressible today",
+        "",
+        "Open gap notes of the RAG Research Radar (read from `vault/Gaps/` when this file was",
+        "generated). Papers that need one of these get evidence in the gap note, not a proposal.",
+        "",
+        "| Gap | Axis | Papers | Note |",
+        "|---|---|---|---|",
+        *(f"| {g['title']} | {g['axis']} | {g['papers']} | `{g['file']}` |" for g in gaps),
+        "",
+    ]
+
+
+def render_capability_summary(
+    *, commit: str, branch: str, date: str, gaps: list[dict] | None = None
+) -> str:
+    """Return the Markdown capability summary for the given source revision.
+
+    ``gaps`` (from :func:`read_gap_notes`) adds the "Not expressible today" list.
+    """
     lines = [
         "# RAG-NIMBF capabilities",
         "",
@@ -177,6 +225,7 @@ def render_capability_summary(*, commit: str, branch: str, date: str) -> str:
         "|---|---|---|",
         *(f"| {axis} | {values} | {knobs} |" for axis, values, knobs in _axes()),
         "",
+        *_gap_section(gaps or []),
         "## Metrics",
         "",
         f"- RAGAS (LLM critic, `ragas_metrics` selects a subset): {_code(RAGAS_METRIC_NAMES)}",
@@ -210,15 +259,22 @@ def _import_adapter_plugins() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, help="Markdown file to write")
+    parser.add_argument(
+        "--gaps-dir",
+        help="Radar gap notes to list as not expressible "
+        "(default: vault/Gaps next to the reference/ directory of --out, if present)",
+    )
     args = parser.parse_args(argv)
 
     _import_adapter_plugins()
+    out = Path(os.path.expanduser(args.out))
+    gaps_dir = Path(os.path.expanduser(args.gaps_dir)) if args.gaps_dir else out.parent.parent / "vault" / "Gaps"
     summary = render_capability_summary(
         commit=_git("rev-parse", "--short", "HEAD"),
         branch=_git("rev-parse", "--abbrev-ref", "HEAD"),
         date=datetime.date.today().isoformat(),
+        gaps=read_gap_notes(gaps_dir) if gaps_dir.is_dir() else None,
     )
-    out = Path(os.path.expanduser(args.out))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(summary, encoding="utf-8")
     print(f"wrote {out}")

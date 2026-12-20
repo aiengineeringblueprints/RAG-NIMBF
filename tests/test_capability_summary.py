@@ -61,3 +61,33 @@ def test_summary_includes_adapter_plugins_from_rag_adapter_modules(tmp_path, mon
         RAG_ADAPTER_REGISTRY.update(registry)
 
     assert "`radar_probe`" in out.read_text()
+
+
+def _write_gap(gaps_dir, name, title, axis, status="open"):
+    (gaps_dir / f"{name}.md").write_text(
+        f'---\ngap: {name}\ntitle: "{title}"\naxis: {axis}\nstatus: {status}\npapers: 3\n---\n# Gap: {title}\n'
+    )
+
+
+def test_summary_lists_open_radar_gap_notes_as_not_expressible(tmp_path):
+    radar = tmp_path / "radar"
+    gaps = radar / "vault" / "Gaps"
+    gaps.mkdir(parents=True)
+    (gaps / "Gaps.md").write_text("# Gap backlog\n")
+    _write_gap(gaps, "graph-retrieval", "Graph / knowledge-graph retrieval", "Retrieval")
+    _write_gap(gaps, "old-gap", "Already shipped", "Retrieval", status="closed")
+    out = radar / "reference" / "nimbf-capabilities.md"
+
+    assert _load_script().main(["--out", str(out)]) == 0
+
+    text = out.read_text()
+    assert "## Not expressible today" in text
+    assert "Graph / knowledge-graph retrieval" in text
+    assert "vault/Gaps/graph-retrieval.md" in text
+    assert "Already shipped" not in text
+
+
+def test_summary_without_gap_notes_has_no_gap_list():
+    summary = _load_script().render_capability_summary(commit="0123abc", branch="dev", date="2026-12-20")
+
+    assert "## Not expressible today" not in summary

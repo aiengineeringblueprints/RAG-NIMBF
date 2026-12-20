@@ -358,8 +358,9 @@ written: `python scripts/capability_summary.py --out
 <radar repo>/reference/nimbf-capabilities.md` reads config knobs, RAG
 system adapters, retrieval strategies, reranker providers, chunking
 strategies, prompt templates, vector stores, dataset/parser adapters and
-metric names from the code and stamps the commit. Regenerate it after
-merging a new capability.
+metric names from the code and stamps the commit. The open gap notes of the
+Radar (`vault/Gaps/`, found next to `reference/`) become its "Not expressible
+today" list. Regenerate it after merging a new capability or closing a gap.
 
 ### Ranked backlog
 

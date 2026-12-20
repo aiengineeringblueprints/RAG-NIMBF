@@ -70,7 +70,10 @@ summary, and the guide section with routing and a ranked backlog.
   strategies, reranker providers, chunking strategies, prompt templates,
   vector stores, dataset/parser adapters, RAGAS/custom/gold metric names;
   commit-stamped. Axis names match the Radar vault notes. Adapter plugins in
-  `RAG_ADAPTER_MODULES` are imported first, as in the benchmark.
+  `RAG_ADAPTER_MODULES` are imported first, as in the benchmark. Open Radar
+  gap notes (`vault/Gaps/*.md` frontmatter, found next to the `reference/`
+  directory of `--out` or given with `--gaps-dir`) become the "Not expressible
+  today" list the gap notes cite.
 - `config.py`: `RETRIEVAL_STRATEGIES` constant (used by the env validation);
   `benchmark/reranker.py`: `RERANKER_PROVIDERS` constant (used in the
   unsupported-provider error). Both are read by the generator.
@@ -103,11 +106,12 @@ summary, and the guide section with routing and a ranked backlog.
   (other questions, other references); different and unrecorded judges; faithfulness veto; verdict accepted
   (provisional, RAGAS pending), rejected, inconclusive, confirmed, vetoed;
   unverified comparison refused; upsert; schema rejection; CLI.
-- `tests/test_capability_summary.py` (3 tests): summary lists hybrid
+- `tests/test_capability_summary.py` (5 tests): summary lists hybrid
   retrieval, `retrieval_hybrid_alpha`, reranker providers, all adapter and
   RAGAS metric names; the CLI writes a commit-stamped file and includes
-  `RAG_ADAPTER_MODULES` plugins.
-- Full suite: `pytest` 1384 passed.
+  `RAG_ADAPTER_MODULES` plugins; open gap notes are listed as not
+  expressible, closed ones are not.
+- Full suite: `pytest` 1386 passed.
 
 ## Follow-ups
 
