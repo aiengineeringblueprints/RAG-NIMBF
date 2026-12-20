@@ -96,8 +96,8 @@ RAGAS (b fixed scores from the wave-4 rescore, same critic):
 
 | Metric | b fixed (rescore) | b agentic (#117 sample) |
 |---|---|---|
-| Answered / refusals | 29 / 71 (59 unnecessary) | 100 / 0 |
-| Faithfulness, all / answered | 0.356 / 0.654 | 0.817 / 0.817 |
+| Answered / refusals | 29 / 71 (59 unnecessary) | 98 / 2 (0 unnecessary) |
+| Faithfulness, all / answered | 0.356 / 0.654 | 0.817 / 0.823 |
 | Answer correctness, all / answered | 0.463 / 0.793 | 0.480 / 0.480 |
 | Answer correctness, answerable / insufficient | 0.502 / 0.179 | 0.519 / 0.198 |
 | Median answer words | 7 | 144 |
@@ -113,13 +113,17 @@ Paired, agentic minus fixed (bootstrap 10,000 resamples, seed 0, 95 % CI):
 | Faithfulness | +0.484 | [+0.380, +0.582] | 73 |
 | Answer correctness | +0.010 | [−0.062, +0.084] | 98 |
 | Answer correctness, answerable | +0.009 | [−0.070, +0.088] | 86 |
-| Refusal rate | −0.710 | [−0.800, −0.620] | 100 |
+| Refusal rate | −0.690 | [−0.780, −0.600] | 100 |
 | Unnecessary refusal rate | −0.670 | [−0.773, −0.568] | 88 |
 
 Forced final answers are worse: faithfulness 0.663 and answer correctness
 0.376 for the 28 forced answers, against 0.880 and 0.522 for the other 72.
-The refusal classifier reports 0 refusals; a regex finds 5 long prose
-declines, 3 of them on the 12 insufficient-information questions (#125).
+With the refusal definition of #125 (`leads_with_decline`: a longer
+answer whose first sentence declines and that does not answer anyway) the
+rerun has 2 refusals, both on insufficient-information questions. Before
+#125 the classifier counted 0, so this doc first reported a refusal delta
+of −0.710 and 100 answered; the numbers above are recomputed with the
+#125 classifier.
 
 These are sample numbers (100 questions, wide CIs); the 1000-question
 rerun replaces them.
@@ -128,14 +132,25 @@ rerun replaces them.
 None. New manifests, a new analysis script and tests; no change to the
 adapter or the runner.
 
+The branch merged `dev` with #124 (tool argument errors returned to the
+model) and #119 (rejected `tool_choice="none"`), which raise
+`MCP_AGENTIC_BEHAVIOUR_VERSION` to 3. The sample ran with version 2. It
+had no tool errors and no forced-answer request failed, so neither change
+would have altered it and the budget choice stands. The 1000-question run
+uses version 3.
+
 ## Verification
 - `pytest tests/test_experiment_manifests.py` on the Spark: each new
   manifest test red before its manifest, green after (7 passed).
 - `pytest tests/test_compare_agentic_rerun_script.py`: each test red before
   its function, green after (4 passed).
+- `scripts/compare_agentic_rerun.py` counts declines with
+  `benchmark.answer_match.leads_with_decline` (#125) instead of its own
+  regex; a test answer that declines and then answers after "but" is not
+  counted (red with the regex, green after).
 - `scripts/compare_agentic_rerun.py` on the sample reproduces the ad-hoc
   numbers computed before the script existed (deltas, forced split,
-  refusal counts above). On the full wave-4 b fixed cell its rescore means
+  refusal counts with the pre-#125 classifier). On the full wave-4 b fixed cell its rescore means
   match `ragas_rescore_v2.json` (faithfulness 0.380, answer correctness
   0.539, 679 refusals).
 - `worker plan` on `b-agentic-1000.yaml`: 1000 questions.

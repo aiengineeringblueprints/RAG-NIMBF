@@ -181,7 +181,8 @@ python -m benchmark.reporting.ragas_rescore results/runN \
   `scripts/analyze_prompt_block.py`, the paired bootstrap deltas, and the
   rerun's agent diagnostics: `failure_kind` counts, forced final answers,
   answers where the tool result budget truncated evidence, tool calls,
-  long prose declines (missed by the refusal classifier), and RAGAS means
+  answers that lead with a decline (`leads_with_decline`, which the
+  refusal classifier counts since #125), and RAGAS means
   for forced vs other answers. See
   `doc/changes/2026-12-19-block-b-agentic-rerun-prep.md`.
 - The config reports must still be in `configs/`: once
