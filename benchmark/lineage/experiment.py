@@ -36,7 +36,7 @@ SCORER_FIELDS = (
 )
 
 # Judge-free metric families (#137): switch -> settings that move its scores.
-# Recorded only while a family is on, so runs without them keep their
+# Recorded only while a family is on (under custom_metrics_enabled), so runs without them keep their
 # scorer fingerprint.
 _JUDGE_FREE_FAMILIES = {
     "copy_ceiling_enabled": ("copy_ceiling_max_window_sentences",),
@@ -122,6 +122,8 @@ def scorer_identity(config: Any) -> dict[str, Any]:
 
 def _judge_free_identity(config: Any) -> dict[str, Any]:
     settings: dict[str, Any] = {}
+    if not getattr(config, "custom_metrics_enabled", True):
+        return settings
     for switch, fields in _JUDGE_FREE_FAMILIES.items():
         if not getattr(config, switch, False):
             continue

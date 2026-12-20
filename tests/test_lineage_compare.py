@@ -318,3 +318,20 @@ def test_changed_evaluator_implementation_changes_fingerprint():
     assert scorer_fingerprint(old) != scorer_fingerprint(new)
     result = compare_runs(_record("base", BASE, scorer=old), _record("cand", CAND, scorer=new))
     assert result["status"] == "not_comparable"
+
+
+def test_lineage_samples_leave_out_run_selected_answerability_rates():
+    from benchmark.lineage.runs import per_sample_metrics
+
+    metrics = per_sample_metrics({
+        "answer": "Paris.",
+        "custom_scores": {
+            "copy_ceiling": 0.5,
+            "false_miss_rate": 0.0,
+            "abstention_precision": 1.0,
+        },
+    })
+
+    assert metrics["copy_ceiling"] == 0.5
+    assert "false_miss_rate" not in metrics
+    assert "abstention_precision" not in metrics

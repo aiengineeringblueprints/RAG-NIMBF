@@ -31,9 +31,12 @@ JUDGE_FREE_METRICS = (
     "evidence_f1",
     "unattributed_ratio",
     "sufficient_context_share",
-    "false_miss_rate",
-    "abstention_precision",
 )
+# Answerability rates over samples the run itself selects (sufficient context,
+# refused answer). A paired comparison on the samples both runs scored would
+# drop exactly the samples whose behaviour changed, so they are reported per
+# run in the summary only, never compared per sample.
+RUN_SELECTED_RATES = ("false_miss_rate", "abstention_precision")
 
 # Per-sample metrics where a lower value is better; every other metric is
 # higher-is-better.
@@ -172,6 +175,15 @@ def summarize_run(
         "cost": _dimension(cost, "adapter reports neither token usage nor cost"),
     }
     # Diagnostics only: listed when the run recorded them, never required.
-    if judge_free := means(JUDGE_FREE_METRICS):
+    judge_free = means(JUDGE_FREE_METRICS)
+    for name in RUN_SELECTED_RATES:
+        rates = [
+            value
+            for result in results
+            if (value := _number((result.get("custom_scores") or {}).get(name))) is not None
+        ]
+        if rates:
+            judge_free[name] = statistics.fmean(rates)
+    if judge_free:
         dimensions["judge_free"] = {"status": "ok", "metrics": judge_free}
     return {"n": len(results), "dimensions": dimensions}

@@ -334,15 +334,17 @@ def test_skipped_ragas_metrics_stay_absent_not_zero(stubbed_seam, monkeypatch):
     assert "context_precision" not in result.per_sample[0].ragas_scores
 
 
-def test_judge_free_metrics_run_live_without_custom_metrics(stubbed_seam, monkeypatch):
-    """Enabled judge-free families score every run, judge-free and offline."""
+def test_judge_free_metrics_run_live_next_to_custom_metrics(stubbed_seam, monkeypatch):
+    """Enabled judge-free families score the run, judge-free and offline."""
     import benchmark.embedding
 
     monkeypatch.setattr(
         benchmark.embedding, "get_embedding_model", lambda *a, **k: StubEmbedder()
     )
     config = UniformityConfig(
+        custom_metrics_enabled=True,
         extra={
+            "custom_metrics_bert_model": None,
             "copy_ceiling_enabled": True,
             "copy_ceiling_max_window_sentences": 3,
             "evidence_attribution_enabled": True,
@@ -374,13 +376,20 @@ def test_judge_free_metrics_stay_absent_by_default(stubbed_seam):
 
 def test_missing_embedder_skips_only_evidence_attribution(stubbed_seam, monkeypatch):
     import benchmark.embedding
+    import benchmark.orchestration.runner as runner_module
 
-    def no_embedder(*args, **kwargs):
+    def no_embedder(config):
         raise RuntimeError("embedding server down")
 
-    monkeypatch.setattr(benchmark.embedding, "get_embedding_model", no_embedder)
+    # Custom metrics get their embedder; only the attribution one fails.
+    monkeypatch.setattr(
+        benchmark.embedding, "get_embedding_model", lambda *a, **k: StubEmbedder()
+    )
+    monkeypatch.setattr(runner_module, "_judge_free_embedder", no_embedder)
     config = UniformityConfig(
+        custom_metrics_enabled=True,
         extra={
+            "custom_metrics_bert_model": None,
             "copy_ceiling_enabled": True,
             "copy_ceiling_max_window_sentences": 3,
             "evidence_attribution_enabled": True,
@@ -396,3 +405,14 @@ def test_missing_embedder_skips_only_evidence_attribution(stubbed_seam, monkeypa
     assert "copy_ceiling" in scores
     assert "evidence_recall" not in scores
     assert "evidence_recall" not in result.custom_metric_means
+
+
+def test_custom_metrics_switch_turns_judge_free_metrics_off(stubbed_seam):
+    config = UniformityConfig(
+        custom_metrics_enabled=False,
+        extra={"copy_ceiling_enabled": True, "copy_ceiling_max_window_sentences": 3},
+    )
+
+    result = main.run_single_benchmark(config, SAMPLES, corpus=CORPUS)
+
+    assert "copy_ceiling" not in result.per_sample[0].custom_scores

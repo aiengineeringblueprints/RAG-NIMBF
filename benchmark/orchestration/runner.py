@@ -535,7 +535,9 @@ def _run_single_benchmark_impl(
     custom_result = _with_relevant_sentence_recall(
         custom_result, all_sample_metadata, all_contexts
     )
-    if _judge_free_metrics_enabled(config):
+    # Judge-free families sit next to the custom metrics (spec #133): the
+    # master switch is custom_metrics_enabled, each family has its own.
+    if config.custom_metrics_enabled and _judge_free_metrics_enabled(config):
         with _stage_timer(stage_timings, "judge_free_metrics", resource_monitor):
             custom_result = _with_judge_free_metrics(
                 custom_result,
@@ -866,8 +868,7 @@ def _with_judge_free_metrics(
 ) -> CustomMetricsResult:
     """Merge the enabled judge-free metric families (#137) into custom metrics.
 
-    They run on every path, independent of ``custom_metrics_enabled``: none
-    of them calls an LLM, and only evidence attribution embeds text. An
+    None of them calls an LLM; only evidence attribution embeds text. An
     embedder that cannot be built leaves attribution absent with a warning.
     """
     from benchmark.judge_free_metrics import (

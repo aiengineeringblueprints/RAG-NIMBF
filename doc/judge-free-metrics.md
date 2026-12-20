@@ -16,8 +16,10 @@ evidence_attribution_enabled: true
 answerability_enabled: true
 ```
 
-The families run on every run path (internal and external adapters) after
-generation, independent of `custom_metrics_enabled`. Their scores are stored
+The families run next to the custom metrics on every run path (internal and
+external adapters) after generation. `custom_metrics_enabled` is the master
+switch: with `CUSTOM_METRICS_ENABLED=false` no family runs, whatever its own
+switch says. Their scores are stored
 with the custom metrics: per sample in `custom_scores`, run means in
 `custom_metric_means` (and in MLflow), with `custom_stats` summaries. A value
 that does not apply to a sample is left out of the sample, never written as 0.
@@ -94,11 +96,25 @@ Edge case: a reference without word tokens gives no score.
 ## Comparing runs
 
 `python -m benchmark.regression compare` and `python -m benchmark.lineage
-compare` pick the per-sample scores up when both runs recorded them. In the
-regression summary they appear as the dimension `judge_free`, only for runs
-that have them. `criteria.yaml` may name them as primary metrics or
-guardrails. `unattributed_ratio` and `false_miss_rate` are lower-is-better.
-The default criteria do not use them, and there is no default guardrail.
+compare` pair the per-sample scores when both runs recorded them:
+`copy_ceiling`, `answer_copy_gap`, `evidence_recall`, `evidence_precision`,
+`evidence_f1`, `unattributed_ratio`, `sufficient_context_share`.
+`criteria.yaml` may name these as primary metrics or guardrails;
+`unattributed_ratio` is lower-is-better. The default criteria do not use
+them, and there is no default guardrail.
+
+`false_miss_rate` and `abstention_precision` are rates over samples the run
+itself selects (sufficient context, refused answer). A paired comparison on
+the samples both runs scored would drop exactly the samples whose behaviour
+changed, so they are **not** compared per sample and cannot be criteria. The
+regression summary reports them per run in the `judge_free` dimension, which
+appears only for runs that recorded judge-free scores. To guard refusals in
+a verdict, use `false_refusal` / `abstained`, which are conditioned on fixed
+question labels.
+
+The evidence metrics are also missing on refusals, so a candidate that
+refuses more is scored on fewer samples. Read them together with the
+abstention dimension.
 
 ```yaml
 guardrails:
@@ -112,6 +128,9 @@ guardrails:
 - Cosine thresholds depend on the embedder. Scores from different embedders
   or thresholds are not comparable; the scorer identity makes such runs
   incomparable in lineage compare.
+- Each span and context sentence is embedded from its first 8,000
+  characters. Longer "sentences" (e.g. unsplit tables or logs) are compared
+  on their beginning only.
 - Sentence splitting is a regular expression. Abbreviations ("e.g.") can split
   a sentence.
 - Sufficiency is lexical. A reference that the context only implies counts as

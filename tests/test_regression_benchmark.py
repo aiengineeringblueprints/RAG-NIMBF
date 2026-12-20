@@ -634,7 +634,6 @@ JUDGE_FREE = {
     "evidence_f1": 0.6667,
     "unattributed_ratio": 0.5,
     "sufficient_context_share": 1.0,
-    "false_miss_rate": 0.0,
 }
 
 
@@ -685,3 +684,30 @@ def test_summary_lists_judge_free_metrics_as_diagnostics():
     assert diagnostics["status"] == "ok"
     assert diagnostics["metrics"]["evidence_recall"] == pytest.approx(0.5)
     assert diagnostics["metrics"]["copy_ceiling"] == pytest.approx(0.7)
+
+
+def test_conditional_answerability_rates_are_not_paired_per_sample():
+    # false_miss_rate / abstention_precision are rates over samples the run
+    # itself selects (sufficient / refused). Pairing on the samples both runs
+    # scored would drop exactly the samples whose behaviour changed.
+    scores = {"false_miss_rate": 1.0, "abstention_precision": 0.0}
+
+    metrics = sample_metrics(_result("q", custom_scores=scores))
+
+    assert "false_miss_rate" not in metrics
+    assert "abstention_precision" not in metrics
+
+
+def test_summary_reports_conditional_answerability_rates_per_run():
+    results = [
+        _result("a", answer=REFUSAL, custom_scores={
+            "sufficient_context_share": 1.0, "false_miss_rate": 1.0, "abstention_precision": 0.0}),
+        _result("b", answer=REFUSAL, custom_scores={
+            "sufficient_context_share": 0.0, "abstention_precision": 1.0}),
+    ]
+
+    diagnostics = summarize_run(results)["dimensions"]["judge_free"]["metrics"]
+
+    assert diagnostics["false_miss_rate"] == pytest.approx(1.0)
+    assert diagnostics["abstention_precision"] == pytest.approx(0.5)
+    assert diagnostics["sufficient_context_share"] == pytest.approx(0.5)

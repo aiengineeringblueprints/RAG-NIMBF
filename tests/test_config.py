@@ -1898,7 +1898,7 @@ class TestJudgeFreeMetricsSettings:
         assert cfg.evidence_attribution_threshold == 0.75
         assert cfg.answerability_sufficiency_threshold == 0.8
 
-    def test_env_fallback(self):
+    def test_env_fallback(self, monkeypatch):
         env = {
             **_MINIMAL_MATRIX_ENV,
             "COPY_CEILING_ENABLED": "true",
@@ -1908,8 +1908,9 @@ class TestJudgeFreeMetricsSettings:
             "ANSWERABILITY_ENABLED": "true",
             "ANSWERABILITY_SUFFICIENCY_THRESHOLD": "0.9",
         }
-        with patch.dict(os.environ, env, clear=False):
-            cfg = get_all_combinations()[0]
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        cfg = get_all_combinations()[0]
 
         assert cfg.copy_ceiling_enabled is True
         assert cfg.copy_ceiling_max_window_sentences == 5
