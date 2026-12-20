@@ -43,3 +43,21 @@ def test_summary_is_written_with_the_current_commit(tmp_path):
     text = out.read_text()
     assert "Generated from RAG-NIMBF" in text
     assert "@" in text.splitlines()[2]
+
+
+def test_summary_includes_adapter_plugins_from_rag_adapter_modules(tmp_path, monkeypatch):
+    (tmp_path / "radar_plugin_probe.py").write_text(
+        "from benchmark.adapters import register_rag_adapter\n"
+        "register_rag_adapter('radar_probe', lambda config: None)\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("RAG_ADAPTER_MODULES", "radar_plugin_probe")
+    out = tmp_path / "capabilities.md"
+    registry = dict(RAG_ADAPTER_REGISTRY)
+    try:
+        assert _load_script().main(["--out", str(out)]) == 0
+    finally:
+        RAG_ADAPTER_REGISTRY.clear()
+        RAG_ADAPTER_REGISTRY.update(registry)
+
+    assert "`radar_probe`" in out.read_text()

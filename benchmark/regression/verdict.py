@@ -55,6 +55,7 @@ def build_verdict_record(
     radar_gap: str | None = None,
     manifests: Mapping[str, str] | None = None,
     gpu_hours: float | None = None,
+    wall_hours: float | None = None,
     date: str | None = None,
 ) -> dict[str, Any]:
     """One verdict record from a ``compare`` report (``comparison.json``).
@@ -111,6 +112,8 @@ def build_verdict_record(
             "sample_seconds_total": candidate.get("latency", {}).get("metrics", {}).get("total_seconds_sum"),
             "estimated_cost_usd": candidate.get("cost", {}).get("metrics", {}).get("estimated_cost_usd_total"),
             "gpu_hours": gpu_hours,
+            # Elapsed run time incl. indexing; sample seconds overlap under concurrency.
+            "wall_hours": wall_hours,
         },
         "config_check": check,
     }

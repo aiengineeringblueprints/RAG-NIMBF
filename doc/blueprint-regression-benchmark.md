@@ -302,7 +302,7 @@ python -m benchmark.regression verdict \
   --proposal-id arxiv-2612.27849 --stage screen \
   --radar-gap hybrid-fusion \
   --manifest candidate=experiments/blueprint-regression/<candidate>.yaml \
-  --gpu-hours 0.6
+  --gpu-hours 0.6 --wall-hours 1.5
 ```
 
 - Appends or replaces the record for `(proposal_id, stage)` in
@@ -312,7 +312,9 @@ python -m benchmark.regression verdict \
   whether it is `provisional` (screening on the fallback metric), the
   primary metric with delta and CI, breached and skipped guardrails, the
   RAGAS status, the compared runs, manifests and question-set hash, and the compute cost (summed sample
-  seconds, estimated USD, optional GPU hours).
+  seconds, estimated USD, optional GPU hours and wall time — sample seconds
+  overlap under concurrency and leave out indexing, so pass `--wall-hours`
+  for the elapsed run time).
 - `--against best` judges the candidate against `current-best` instead of
   the baseline.
 - Refused when `compare` could not verify that the runs were scored the
@@ -331,9 +333,15 @@ added afterwards for the runs that matter, without regenerating answers:
    overstates faithfulness, so rescore baseline and candidate the same way).
 2. `compare` picks the sidecar up automatically (`<run dir>/ragas_rescore.json`
    next to `configs/`). Only a **complete** sidecar is merged; a partial one
-   (missing rows, unrescorable samples, an error entry) is ignored with a
-   warning, so a comparison never mixes RAGAS and fallback rows. The report
-   lists the sidecar status per run (`merged` / `partial` / `absent`).
+   (missing rows, unrescorable samples, samples the judge failed to score,
+   an error entry) is ignored with a warning, so a comparison never mixes
+   RAGAS and fallback rows. Rows are checked against the run's samples
+   (question + reference answer); a sidecar of another run is an error. The
+   report lists the sidecar status per run (`merged` / `partial` / `absent`).
+   The sidecar records its judge (`EVAL_CRITIC_LLM` / `EVAL_CRITIC_EMBEDDING`
+   at rescore time): runs rescored by different judges are refused, and a
+   sidecar without the record (written before it existed) leaves the
+   comparison `unverified`, so no verdict is recorded — rescore again.
 3. The verdict record then reports RAGAS as:
    - `pending` — no RAGAS metric in the comparison yet;
    - `confirmed` — RAGAS is scored and does not overturn the verdict the

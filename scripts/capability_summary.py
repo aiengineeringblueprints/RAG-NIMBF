@@ -12,8 +12,8 @@ Usage::
 
     python scripts/capability_summary.py --out <radar-repo>/reference/nimbf-capabilities.md
 
-Optional RAG adapter plugins (``RAG_ADAPTER_MODULES``) only appear when they
-are importable in the current environment.
+RAG adapter plugins listed in ``RAG_ADAPTER_MODULES`` (env or ``.env``) are
+imported first, as the benchmark does, so they appear when importable.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from benchmark.chunking import STRATEGY_MAP  # noqa: E402
 from benchmark.custom_metrics import compute_custom_metrics  # noqa: E402
 from benchmark.dataset_adapters import REGISTRY as DATASET_ADAPTERS  # noqa: E402
 from benchmark.gold_retrieval_metrics import compute_gold_doc_retrieval_metrics  # noqa: E402
+from benchmark.orchestration.matrix import MATRIX_ALIASES  # noqa: E402
 from benchmark.parsing import PARSER_ADAPTER_REGISTRY  # noqa: E402
 from benchmark.prompt_templates import BUILTIN_TEMPLATES  # noqa: E402
 from benchmark.regression.metrics import RETRIEVAL_PREFIXES  # noqa: E402
@@ -44,22 +45,6 @@ from config import RAGAS_METRIC_NAMES, RETRIEVAL_STRATEGIES, BenchmarkConfig  # 
 
 # Chunking strategies get_chunker() handles outside STRATEGY_MAP.
 EXTRA_CHUNKING_STRATEGIES = ("paragraph", "semantic")
-
-# Plural matrix keys benchmark.orchestration.matrix._normalize_matrix maps to config fields.
-MATRIX_ALIASES = {
-    "chunking_strategies": "chunking_strategy",
-    "chunk_sizes": "chunk_size",
-    "chunk_overlaps": "chunk_overlap",
-    "llm_models": "llm_model",
-    "embedding_models": "embedding_model",
-    "prompt_templates": "prompt_template",
-    "reranker_models": "reranker_model",
-    "dataset_names": "dataset_name",
-    "parser_adapters": "parser_adapter",
-    "dataset_subsets": "dataset_subset",
-    "dataset_sample_sizes": "dataset_sample_size",
-}
-
 
 def _git(*args: str) -> str:
     try:
@@ -209,11 +194,23 @@ def render_capability_summary(*, commit: str, branch: str, date: str) -> str:
     return "\n".join(lines)
 
 
+def _import_adapter_plugins() -> None:
+    """Import RAG_ADAPTER_MODULES like config.get_env_combinations does."""
+    import importlib
+
+    from config import _parse_list, load_dotenv
+
+    load_dotenv()
+    for module in _parse_list(os.getenv("RAG_ADAPTER_MODULES", "")):
+        importlib.import_module(module)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, help="Markdown file to write")
     args = parser.parse_args(argv)
 
+    _import_adapter_plugins()
     summary = render_capability_summary(
         commit=_git("rev-parse", "--short", "HEAD"),
         branch=_git("rev-parse", "--abbrev-ref", "HEAD"),

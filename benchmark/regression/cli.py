@@ -98,6 +98,27 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _check_rescore_judges(config_check: dict, rescore: dict) -> dict:
+    """Extend the run config check to the judges of merged RAGAS rescores.
+
+    Rescored metrics come from ``scripts/rescore_ragas.py``, not from the
+    recorded run config, so their judge is checked separately: different
+    judges invalidate the comparison, an unrecorded judge leaves it
+    unverified (no verdict record).
+    """
+    merged = {name: s.get("evaluator") for name, s in rescore.items() if s["status"] == "merged"}
+    unrecorded = [f"{name}: rescore judge" for name, judge in merged.items() if not judge]
+    judges = {json.dumps(j, sort_keys=True) for j in merged.values() if j}
+    check = {**config_check, "missing": [*config_check.get("missing", []), *unrecorded]}
+    if len(judges) > 1:
+        print(f"RAGAS rescore judge differs between runs: {merged}", file=sys.stderr)
+        check["mismatches"] = {**config_check.get("mismatches", {}), "rescore_evaluator": merged}
+        check["status"] = "invalid"
+    elif unrecorded and check["status"] == "ok":
+        check["status"] = "unverified"
+    return check
+
+
 def _cmd_compare(args: argparse.Namespace) -> int:
     status, actual = split_status(args.question_set, args.split)
     if status != "ok":
@@ -129,6 +150,10 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         results[name], rescore[name] = merge_rescore(path, load_run_results(path))
         if rescore[name]["status"] == "partial":
             print(f"warning: {name}: RAGAS rescore sidecar ignored ({rescore[name]['reason']})", file=sys.stderr)
+    config_check = _check_rescore_judges(config_check, rescore)
+    if config_check["status"] == "invalid":
+        print("runs were rescored differently; refusing to compare", file=sys.stderr)
+        return 1
     report = {
         "split": args.split,
         "question_set_sha256": actual,
@@ -170,6 +195,7 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
             radar_gap=args.radar_gap,
             manifests=manifests,
             gpu_hours=args.gpu_hours,
+            wall_hours=args.wall_hours,
         )
     except ValueError as exc:
         print(f"no verdict recorded: {exc}", file=sys.stderr)
@@ -223,6 +249,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     verdict.add_argument("--manifest", action="append", default=[], metavar="ROLE=PATH",
                          help="experiment manifest of a run (repeatable), e.g. candidate=experiments/...")
     verdict.add_argument("--gpu-hours", type=float, help="GPU hours spent on the candidate run")
+    verdict.add_argument("--wall-hours", type=float, help="elapsed wall time of the candidate run, in hours")
     verdict.add_argument("--out", default="doc/radar/verdicts.json", help="version-controlled verdict file")
     verdict.set_defaults(func=_cmd_verdict)
 

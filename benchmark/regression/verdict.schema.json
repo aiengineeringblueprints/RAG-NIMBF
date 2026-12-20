@@ -51,11 +51,12 @@
         "compute_cost": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["sample_seconds_total", "estimated_cost_usd", "gpu_hours"],
+          "required": ["sample_seconds_total", "estimated_cost_usd", "gpu_hours", "wall_hours"],
           "properties": {
             "sample_seconds_total": {"$ref": "#/$defs/nullable_number"},
             "estimated_cost_usd": {"$ref": "#/$defs/nullable_number"},
-            "gpu_hours": {"$ref": "#/$defs/nullable_number"}
+            "gpu_hours": {"$ref": "#/$defs/nullable_number"},
+            "wall_hours": {"$ref": "#/$defs/nullable_number"}
           }
         },
         "config_check": {"const": "ok"}

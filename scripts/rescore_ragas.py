@@ -281,6 +281,7 @@ def rescore_run(
             row = {
                 "index": index,
                 "question": sample.get("question"),
+                "reference": sample.get("ground_truth"),
                 "category": category,
                 "ground_truth_insufficient": ground_truth_insufficient(sample),
                 "scores": None,
@@ -340,6 +341,13 @@ def rescore_run(
             "n_total": len(samples),
             "metric_means": result.metric_means,
             "samples_with_valid_scores": result.samples_with_valid_scores,
+            # benchmark.regression compare refuses runs rescored by different judges.
+            "evaluator": {
+                "eval_critic_llm": os.getenv("EVAL_CRITIC_LLM")
+                or os.getenv("GENERATION_LLM", "gemma3:12b"),
+                "eval_critic_embedding": os.getenv("EVAL_CRITIC_EMBEDDING")
+                or os.getenv("EMBEDDING_MODEL", "nomic-embed-text:latest"),
+            },
             **_summarise(per_sample),
             "per_sample": per_sample,
         }

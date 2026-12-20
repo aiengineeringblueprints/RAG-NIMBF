@@ -65,16 +65,20 @@ def _bert_run(bert: float) -> list[dict]:
             for i in range(N)]
 
 
+JUDGE = {"eval_critic_llm": "openai:judge", "eval_critic_embedding": "nomic-embed-text:latest"}
+
+
 def _sidecar_rows(results, scores):
     """Per-sample rows as scripts/rescore_ragas.py writes them."""
     return [
-        {"index": i, "question": r["question"], "category": "answered",
-         "ground_truth_insufficient": False, "scores": scores}
+        {"index": i, "question": r["question"], "reference": r.get("ground_truth"),
+         "category": "answered", "ground_truth_insufficient": False, "scores": scores}
         for i, r in enumerate(results)
     ]
 
 
-def _write_rescored_run(root, results, scores=None, rows=None, config="cfg", run_config=BASE_CONFIG):
+def _write_rescored_run(root, results, scores=None, rows=None, config="cfg", run_config=BASE_CONFIG,
+                        evaluator=JUDGE):
     """<run>/configs/<config>.samples.json.gz, the recorded run config and an
     optional <run>/ragas_rescore.json."""
     (root / "configs").mkdir(parents=True)
@@ -87,6 +91,8 @@ def _write_rescored_run(root, results, scores=None, rows=None, config="cfg", run
         sidecar = {"run_dir": str(root), "configs": {config: {
             "n_rescored": sum(1 for r in per_sample if r["scores"] is not None),
             "n_total": len(results), "per_sample": per_sample}}}
+        if evaluator is not None:
+            sidecar["configs"][config]["evaluator"] = evaluator
         (root / "ragas_rescore.json").write_text(json.dumps(sidecar))
     return report
 
@@ -134,6 +140,59 @@ def test_compare_without_rescore_sidecars_falls_back_as_before(tmp_path):
     assert report["ragas_rescore"]["candidate"]["status"] == "absent"
 
 
+def _compare_exit(tmp_path, baseline, candidate):
+    rows = _rows({f"q{i}": "answerable" for i in range(N)})
+    for i, row in enumerate(rows):
+        row["ground_truth"] = f"gt{i}"
+    question_set = _write_question_set(tmp_path / "v1", rows)
+    criteria = tmp_path / "criteria.yaml"
+    criteria.write_text(yaml.safe_dump(CRITERIA))
+    return main(["compare", "--question-set", str(question_set), "--criteria", str(criteria),
+                 "--baseline", baseline, "--best", baseline, "--candidate", candidate,
+                 "--out", str(tmp_path / "report")])
+
+
+def test_compare_ignores_a_sidecar_whose_judge_failed_on_some_samples(tmp_path, capsys):
+    base_results, cand_results = _bert_run(0.5), _bert_run(0.7)
+    baseline = _write_rescored_run(tmp_path / "base", base_results,
+                                   {"answer_correctness": 0.9, "faithfulness": 0.9})
+    # Every row is present, but the judge returned no answer_correctness for most.
+    rows = _sidecar_rows(cand_results, {"answer_correctness": None, "faithfulness": 0.9})
+    rows[0]["scores"] = {"answer_correctness": 0.1, "faithfulness": 0.9}
+    candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=rows)
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    assert report["comparisons"]["baseline"]["verdict"]["primary"] == "bert_score_f1"
+    assert report["ragas_rescore"]["candidate"]["status"] == "partial"
+    assert "rescore sidecar ignored" in capsys.readouterr().err
+
+
+def test_compare_refuses_runs_rescored_by_different_judges(tmp_path, capsys):
+    baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.5),
+                                   {"answer_correctness": 0.5, "faithfulness": 0.9})
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.7),
+                                    {"answer_correctness": 0.7, "faithfulness": 0.9},
+                                    evaluator={**JUDGE, "eval_critic_llm": "openai:other-judge"})
+
+    assert _compare_exit(tmp_path, baseline, candidate) == 1
+    assert "rescored differently" in capsys.readouterr().err
+
+
+def test_rescore_without_recorded_judge_leaves_the_comparison_unverified(tmp_path):
+    baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.5),
+                                   {"answer_correctness": 0.5, "faithfulness": 0.9}, evaluator=None)
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.7),
+                                    {"answer_correctness": 0.7, "faithfulness": 0.9})
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    assert report["config_check"]["status"] == "unverified"
+    assert "baseline: rescore judge" in report["config_check"]["missing"]
+    with pytest.raises(ValueError, match="config_check"):
+        build_verdict_record(report, proposal_id="p", stage="confirm")
+
+
 def test_compare_ignores_a_partial_rescore_sidecar(tmp_path, capsys):
     base_results, cand_results = _bert_run(0.5), _bert_run(0.7)
     baseline = _write_rescored_run(tmp_path / "base", base_results,
@@ -166,6 +225,16 @@ def test_rescored_faithfulness_breach_rejects_an_otherwise_accepted_candidate(tm
 def test_compare_refuses_a_rescore_sidecar_of_another_run(tmp_path):
     cand_results = _bert_run(0.7)
     rows = _sidecar_rows([{**r, "question": "other"} for r in cand_results], {"faithfulness": 1.0})
+    candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=rows)
+    baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.5))
+
+    with pytest.raises(ValueError, match="does not match"):
+        _compare(tmp_path, baseline, candidate)
+
+
+def test_compare_refuses_a_rescore_sidecar_with_other_reference_answers(tmp_path):
+    cand_results = _bert_run(0.7)
+    rows = _sidecar_rows([{**r, "ground_truth": "other"} for r in cand_results], {"faithfulness": 1.0})
     candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=rows)
     baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.5))
 
@@ -288,9 +357,10 @@ def test_cli_verdict_records_a_comparison(tmp_path):
     assert main(["verdict", "--comparison", str(tmp_path / "report" / "comparison.json"),
                  "--proposal-id", "p1", "--stage", "screen", "--radar-gap", "hybrid-fusion",
                  "--manifest", "candidate=experiments/x.yaml", "--gpu-hours", "0.5",
-                 "--out", str(out)]) == 0
+                 "--wall-hours", "1.25", "--out", str(out)]) == 0
 
     (record,) = json.loads(out.read_text())["verdicts"]
     assert record["verdict"] == "accepted"
     assert record["manifests"] == {"candidate": "experiments/x.yaml"}
     assert record["compute_cost"]["gpu_hours"] == 0.5
+    assert record["compute_cost"]["wall_hours"] == 1.25
