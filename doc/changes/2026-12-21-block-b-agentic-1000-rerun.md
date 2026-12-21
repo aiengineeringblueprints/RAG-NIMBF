@@ -8,8 +8,9 @@ questions) was rerun with the #109 fix, the 240,000-character tool result
 budget chosen on the 100-question sample
 (`doc/changes/2026-12-19-block-b-agentic-rerun-prep.md`), and the adapter
 changes #124 and #119 (`MCP_AGENTIC_BEHAVIOUR_VERSION = 3`). Empty answers
-drop from 220 to 0 and no question has a `failure_kind`. Against b fixed,
-faithfulness rises by 0.470 and answer correctness drops by 0.029. The
+drop from 220 to 0 and no question has a `failure_kind`. Paired against b
+fixed, faithfulness rises by 0.470 (n = 705) and answer correctness drops by
+0.029 (n = 940). The
 wave-4 b agentic numbers are marked superseded in the wave docs.
 
 ## Changes
@@ -49,7 +50,7 @@ is scored in the run itself):
 |---|---|---|---|
 | Empty answers | 0 | 220 (all `agent`) | **0** |
 | Judged samples | 1000 | 771 | 1000 |
-| Answered / refusals | 321 / 679 (563 unnecessary) | 771 / 0 | 967 / 33 (7 unnecessary) |
+| Answered / refusals | 321 / 679 (563 unnecessary) | 780 / 0 (771 judged) | 967 / 33 (7 unnecessary) |
 | Faithfulness, all / answered | 0.380 / 0.643 | 0.552 / 0.552 | **0.817 / 0.820** |
 | Answer correctness, all / answered | **0.539** / 0.850 | 0.509 / 0.509 | 0.510 / 0.519 |
 | Answer correctness, answerable / insufficient | 0.575 / 0.253 | – | 0.553 / 0.191 |
@@ -64,7 +65,9 @@ correctness 976 (943 answered). Faithfulness is 0.886 on answerable and
 0.302 on the 117 insufficient-information questions. Refusals use the #125
 definition (`leads_with_decline`); 26 of the 33 are correct refusals of
 insufficient-information questions. The wave-4 b agentic row was counted
-before #125.
+before #125. Mean input tokens are lower than in the broken wave-4 run
+although the agent now collects more contexts: in wave 4 the 220 failed
+questions used all 4 rounds and carried every tool result to the end.
 
 Retrieval (883 questions with gold docs):
 
@@ -88,7 +91,11 @@ calls) is 143,078 tokens; no single call overflowed.
 
 ### Paired comparison with b fixed
 Same 1000 questions, b fixed from the wave-4 rescore. Bootstrap with
-10,000 resamples, seed 0, 95 % CI, agentic minus fixed:
+10,000 resamples, seed 0, 95 % CI, agentic minus fixed. n counts the
+questions with a valid score in both cells; faithfulness has only 705
+because most b fixed refusals contain no checkable statement, so RAGAS
+gives no score. The paired Δ is therefore not the difference of the table
+means:
 
 | Metric | Δ | 95 % CI | n |
 |---|---|---|---|
@@ -112,8 +119,8 @@ Same 1000 questions, b fixed from the wave-4 rescore. Bootstrap with
    agent collects about 80 contexts from several searches, so the
    top-10 list mixes rankings of different queries.
 4. **Agentic trades answer correctness for faithfulness**, as in block e
-   (#116): faithfulness +0.470, answer correctness −0.029 (the CI excludes
-   0 but the effect is small). b fixed refuses 679 questions and is very
+   (#116): faithfulness +0.470 (paired, n = 705), answer correctness −0.029
+   (the CI excludes 0 but the effect is small). b fixed refuses 679 questions and is very
    correct on the 321 it answers (0.850); the agent answers almost
    everything, with long answers (median 139 words) that are well grounded
    but less often exactly right.
@@ -122,17 +129,20 @@ Same 1000 questions, b fixed from the wave-4 rescore. Bootstrap with
    for the other 698. Same pattern as block e (391 forced with 2 rounds),
    but block b already has 4 rounds (`mcp_max_agent_rounds: [4]`), so more
    rounds are not the obvious fix here; #126 tests 3 rounds for e.
-6. **Chunks vs whole documents hardly matters in agentic mode.** b agentic
-   (chunks) and e agentic (whole docs, #116) end up close: faithfulness
+6. **Chunks and whole documents end up close in agentic mode.** b agentic
+   (chunks) and e agentic (whole docs, #116): faithfulness
    0.817 vs 0.822, answer correctness 0.510 vs 0.533, hit@1 0.643 vs 0.650.
    b needs about half the input tokens (~33k vs ~63k per question). The
-   numbers come from different adapter versions (b: 3, e: 2) and are not
-   paired.
+   numbers come from different adapter versions (b: 3, e: 2) and different
+   round limits (b: 4, e: 2) and are not paired, so the AC gap of 0.023 is
+   not tested.
 
 ## Behaviour changes and migration
 None. Compare b agentic with the #117 rerun row, not the wave-4 row.
 
 ## Verification
+- Docs and run only; no code change. Full test suite on the Spark after the
+  dev merge: 1467 passed.
 - Run exit code 0; `progress.json` reports the config `completed`.
 - `scripts/compare_agentic_rerun.py` on the rerun gives the tables above;
   its b fixed means equal the rescore means in

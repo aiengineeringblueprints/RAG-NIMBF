@@ -101,7 +101,8 @@ hit@1 0.674, hit@3 0.856, hit@10 0.982, recall@10 0.751, ndcg@10 0.655, BERT 0.7
   this corpus. The internal pipeline is saturated on MultiHop; sweep closed.
 - **d (run dir `transfer-multihop-mcp-d-host2`):** the Blueprint acting as MCP
   host beats every standalone-MCP variant (fixed 0.590 / agentic 0.581 hit@1
-  in block b) and posts the best BERT of the whole series (0.891 vs. 0.762
+  in block b; *superseded (#117):* the b agentic rerun reaches 0.643, above
+  block d) and posts the best BERT of the whole series (0.891 vs. 0.762
   internal) — its agent uses the tools more deliberately than the standalone
   agentic loop. The cost is retrieval: hit@10 drops to 0.931 and ndcg@10 to
   0.531 because the agent does not always fetch every gold article. Classic
@@ -223,7 +224,7 @@ agent (with `lookup` + multiple rounds) commits to answers much more often.
 **Findings:**
 
 1. **The hybrid restores agentic retrieval**: hit@1 0.584 vs 0.343 in block
-   e agentic (+0.241), matching block b agentic (0.581) while keeping the
+   e agentic (+0.241), matching block b agentic (0.581, wave 4; superseded by the #117 rerun) while keeping the
    title visible (answer_valid 73.5 % — a series best; b was 32 %, e 47 %).
    *Superseded comparison (#116):* the e agentic rerun reaches hit@1 0.650
    and answer_valid 99.8 %, so whole documents beat the hybrid for agentic
