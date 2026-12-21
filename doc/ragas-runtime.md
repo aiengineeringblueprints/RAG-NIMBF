@@ -172,6 +172,19 @@ python -m benchmark.reporting.ragas_rescore results/runN \
   questions, empty answers, median answer length, plus paired bootstrap 95%
   CIs for the difference of every template pair. See
   `doc/changes/2026-12-15-block-h-prompt-comparison.md`.
+- **Agentic MCP rerun vs a rescored fixed cell** (MultiHop agentic
+  reruns, #116/#117): `scripts/compare_agentic_rerun.py <rerun_dir>
+  --baseline-run <old_run_dir> --baseline-config <config key suffix>
+  [--out file.json]` takes the baseline scores from the old run's
+  `ragas_rescore_v2.json` (matched by question), restricts the baseline to
+  the rerun's questions, and reports both table rows of
+  `scripts/analyze_prompt_block.py`, the paired bootstrap deltas, and the
+  rerun's agent diagnostics: `failure_kind` counts, forced final answers,
+  answers where the tool result budget truncated evidence, tool calls,
+  answers that lead with a decline (`leads_with_decline`, which the
+  refusal classifier counts since #125), and RAGAS means
+  for forced vs other answers. See
+  `doc/changes/2026-12-19-block-b-agentic-rerun-prep.md`.
 - The config reports must still be in `configs/`: once
   `python -m benchmark.cleanup --execute` removed a config's working files,
   its answers live only in MLflow and that config is not picked up.
