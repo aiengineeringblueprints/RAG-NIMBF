@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from benchmark.lineage.dataset import assign_sample_identities
-from benchmark.regression.metrics import RETRIEVAL_PREFIXES, sample_metrics
+from benchmark.regression.metrics import (
+    RETRIEVAL_PREFIXES,
+    RUN_SELECTED_RATES,
+    sample_metrics,
+)
 
 LINEAGE_ARTIFACT_DIR = "lineage"
 LINEAGE_FILE = "lineage.json"
@@ -54,7 +58,7 @@ def per_sample_metrics(sample: Mapping[str, Any]) -> dict[str, float | None]:
     for name, value in (sample.get("ragas_scores") or {}).items():
         metrics.setdefault(name, _number(value))
     for name, value in (sample.get("custom_scores") or {}).items():
-        if not name.startswith(RETRIEVAL_PREFIXES):
+        if not name.startswith(RETRIEVAL_PREFIXES) and name not in RUN_SELECTED_RATES:
             metrics.setdefault(name, _number(value))
     return metrics
 

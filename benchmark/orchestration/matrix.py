@@ -254,39 +254,33 @@ def _as_list(value: Any) -> list[Any]:
     return [value]
 
 
+# Plural (and singular dataset) matrix keys accepted for BenchmarkConfig fields.
+MATRIX_ALIASES: dict[str, str] = {
+    "chunking_strategies": "chunking_strategy",
+    "chunk_sizes": "chunk_size",
+    "chunk_overlaps": "chunk_overlap",
+    "llm_models": "llm_model",
+    "embedding_models": "embedding_model",
+    "prompt_templates": "prompt_template",
+    "reranker_models": "reranker_model",
+    "dataset_names": "dataset_name",
+    "parser_adapters": "parser_adapter",
+    "dataset_subsets": "dataset_subset",
+    "dataset_sample_sizes": "dataset_sample_size",
+}
+
+
 def _normalize_matrix(matrix: dict[str, list[Any]]) -> dict[str, list[Any]]:
     normalized: dict[str, list[Any]] = {}
     for key, values in matrix.items():
         if not values:
             continue
-        if key == "chunking_strategies":
-            normalized["chunking_strategy"] = values
-        elif key == "chunk_sizes":
-            normalized["chunk_size"] = values
-        elif key == "chunk_overlaps":
-            normalized["chunk_overlap"] = values
-        elif key == "llm_models":
-            normalized["llm_model"] = values
-        elif key == "embedding_models":
-            normalized["embedding_model"] = values
-        elif key == "prompt_templates":
-            normalized["prompt_template"] = values
-        elif key == "reranker_models":
-            normalized["reranker_model"] = [
-                None if str(v).lower() in ("", "none", "null") else v for v in values
-            ]
-        elif key in ("dataset_name", "dataset_names"):
-            normalized["dataset_name"] = values
-        elif key in ("parser_adapter", "parser_adapters"):
-            normalized["parser_adapter"] = [
-                str(v).strip().lower() for v in values
-            ]
-        elif key in ("dataset_subset", "dataset_subsets"):
-            normalized["dataset_subset"] = values
-        elif key in ("dataset_sample_size", "dataset_sample_sizes"):
-            normalized["dataset_sample_size"] = values
-        else:
-            normalized[key] = values
+        field = MATRIX_ALIASES.get(key, key)
+        if field == "reranker_model":
+            values = [None if str(v).lower() in ("", "none", "null") else v for v in values]
+        elif field == "parser_adapter":
+            values = [str(v).strip().lower() for v in values]
+        normalized[field] = values
     return normalized
 
 
@@ -391,6 +385,7 @@ def _coerce_field_value(key: str, value: Any) -> Any:
         "eval_critic_max_tokens",
         "eval_critic_max_workers",
         "eval_critic_max_retries",
+        "copy_ceiling_max_window_sentences",
         "semantic_breakpoint_amount",
         "llm_performance_call_counts",
         "mcp_max_agent_rounds",
@@ -412,6 +407,9 @@ def _coerce_field_value(key: str, value: Any) -> Any:
         "llm_answer_value_fallback",
         "ragas_enabled",
         "custom_metrics_enabled",
+        "copy_ceiling_enabled",
+        "evidence_attribution_enabled",
+        "answerability_enabled",
         "mlflow_tracing_enabled",
         "llm_performance_enabled",
         "llm_performance_warmup",
@@ -428,6 +426,8 @@ def _coerce_field_value(key: str, value: Any) -> Any:
     if key in {
         "retrieval_mmr_lambda",
         "retrieval_hybrid_alpha",
+        "evidence_attribution_threshold",
+        "answerability_sufficiency_threshold",
         "rag_http_timeout_seconds",
         "rag_managed_request_timeout_seconds",
         "rag_managed_poll_interval_seconds",

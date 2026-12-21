@@ -59,8 +59,8 @@ Details: [Benchmark_Your_Parser.md](Benchmark_Your_Parser.md).
 | `RETRIEVAL_USE_HYDE` | Set to `true` to rewrite the question into a hypothetical document before retrieval (HyDE). |
 | `RETRIEVAL_MULTIHOP` | Set to `true` for iterative multi-hop retrieval: an LLM generates follow-up questions from the first-round contexts and retrieves again. |
 | `RETRIEVAL_MULTIHOP_ROUNDS` | Total retrieval rounds when `RETRIEVAL_MULTIHOP=true`; defaults to `1` (one follow-up round). |
-| `RERANKER_MODELS` | Comma-separated reranker models applied after retrieval (empty disables reranking). |
-| `RERANKER_TOP_K` | Number of passages kept after reranking; defaults to `3`. |
+| `RERANKER_MODELS` | Comma-separated reranker models `<provider>:<model>[@<revision>]` applied after retrieval (empty disables reranking). Built-in provider: `huggingface` (sentence-transformers CrossEncoder); unknown prefixes are rejected at config load. |
+| `RERANKER_TOP_K` | Number of passages kept after reranking; defaults to `3`. The reranker re-sorts the `RETRIEVAL_TOP_K` retrieved passages (the pool), so `RERANKER_TOP_K` must not exceed `RETRIEVAL_TOP_K`. |
 
 Multi-hop details: [multihop-retrieval.md](multihop-retrieval.md). Hybrid
 retrieval background: `doc/changes/2026-11-06-hybrid-retrieval.md`.
@@ -160,6 +160,12 @@ and `doc/changes/2026-11-15-pr33-review-fixes.md`.
 | `RAGAS_ENABLED` | Set to `false` to skip RAGAS critic metrics. |
 | `RAGAS_METRICS` | Comma-separated RAGAS metrics to run (manifest: `ragas_metrics`, list or string). Blank = full set: `faithfulness,answer_relevancy,answer_correctness,context_precision,context_recall,semantic_similarity`. Skipped metrics are absent from results, not 0. See [ragas-runtime.md](ragas-runtime.md). |
 | `CUSTOM_METRICS_ENABLED` | Set to `false` to skip custom embedding/BERTScore metrics. |
+| `COPY_CEILING_ENABLED` | Set to `true` to score the extractive copy ceiling: `copy_ceiling` and `answer_copy_gap` per sample (manifest: `copy_ceiling_enabled`). Default `false`. No LLM; runs only with `CUSTOM_METRICS_ENABLED=true`. See [judge-free-metrics.md](judge-free-metrics.md). |
+| `COPY_CEILING_MAX_WINDOW_SENTENCES` | Longest run of consecutive context sentences the copy ceiling tries; defaults to `3`, at least `1`. |
+| `EVIDENCE_ATTRIBUTION_ENABLED` | Set to `true` to score evidence attribution with the run's embedder: `evidence_recall`, `evidence_precision`, `evidence_f1`, `unattributed_ratio` (manifest: `evidence_attribution_enabled`). Default `false`. No LLM; needs `CUSTOM_METRICS_ENABLED=true`. |
+| `EVIDENCE_ATTRIBUTION_THRESHOLD` | Cosine at or above which a context sentence supports an answer span; defaults to `0.75`, in (0, 1]. |
+| `ANSWERABILITY_ENABLED` | Set to `true` to score answerability: `sufficient_context_share`, `false_miss_rate`, `abstention_precision`, plus per-category means (manifest: `answerability_enabled`). Default `false`. No LLM; needs `CUSTOM_METRICS_ENABLED=true`. |
+| `ANSWERABILITY_SUFFICIENCY_THRESHOLD` | Share of the reference's word tokens the retrieved context must contain to count as sufficient; defaults to `0.8`, in (0, 1]. |
 | `MLFLOW_TRACING_ENABLED` | Set to `true` to record one MLflow trace per sample with a single RETRIEVER span (manifest: `mlflow_tracing_enabled`). Default `false`. See [results-and-mlflow.md](results-and-mlflow.md#mlflow-tracing). |
 | `MLFLOW_SCORERS` | Comma-separated post-run MLflow scorers judged by the critic LLM over each config run's traces (manifest: `mlflow_scorers`, list or string). Blank = off. Requires `MLFLOW_TRACING_ENABLED=true`. Names: `retrieval_groundedness`, `retrieval_relevance`, `retrieval_sufficiency`, `correctness`, `answer_correctness`, `relevance_to_query`, `ragas_faithfulness`, `ragas_context_precision`, `ragas_context_recall`, `ragas_factual_correctness`. Metrics: `mlflow_judge_<name>_mean`. Replaces the removed `MLFLOW_GENAI_JUDGES_ENABLED` / `MLFLOW_GENAI_JUDGE_MODEL`. See [results-and-mlflow.md](results-and-mlflow.md#mlflow-scorers-post-run-judges). |
 | `MLFLOW_CODE_SCORERS` | Comma-separated deterministic code scorers run over each traced config run's traces (manifest: `mlflow_code_scorers`, list or string). Default `gold_doc_hit,gold_doc_recall,answer_match`; blank = off. No LLM, no critic needed. Metrics use the same `mlflow_judge_<name>_mean` prefix. See [results-and-mlflow.md](results-and-mlflow.md#code-scorers-issue-50). |

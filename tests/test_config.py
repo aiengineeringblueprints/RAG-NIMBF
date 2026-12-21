@@ -1881,3 +1881,132 @@ class TestAgenticMcpBehaviourVersion:
     )
     def test_non_agentic_keys_are_unchanged(self, overrides, expected):
         assert _make_config(**overrides).name == expected
+
+
+# ---------------------------------------------------------------------------
+# Judge-free metrics (#137)
+# ---------------------------------------------------------------------------
+
+class TestJudgeFreeMetricsSettings:
+    def test_families_default_off_with_documented_thresholds(self):
+        cfg = _make_config()
+
+        assert cfg.copy_ceiling_enabled is False
+        assert cfg.evidence_attribution_enabled is False
+        assert cfg.answerability_enabled is False
+        assert cfg.copy_ceiling_max_window_sentences == 3
+        assert cfg.evidence_attribution_threshold == 0.75
+        assert cfg.answerability_sufficiency_threshold == 0.8
+
+    def test_env_fallback(self, monkeypatch):
+        env = {
+            **_MINIMAL_MATRIX_ENV,
+            "COPY_CEILING_ENABLED": "true",
+            "COPY_CEILING_MAX_WINDOW_SENTENCES": "5",
+            "EVIDENCE_ATTRIBUTION_ENABLED": "true",
+            "EVIDENCE_ATTRIBUTION_THRESHOLD": "0.7",
+            "ANSWERABILITY_ENABLED": "true",
+            "ANSWERABILITY_SUFFICIENCY_THRESHOLD": "0.9",
+        }
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        cfg = get_all_combinations()[0]
+
+        assert cfg.copy_ceiling_enabled is True
+        assert cfg.copy_ceiling_max_window_sentences == 5
+        assert cfg.evidence_attribution_enabled is True
+        assert cfg.evidence_attribution_threshold == 0.7
+        assert cfg.answerability_enabled is True
+        assert cfg.answerability_sufficiency_threshold == 0.9
+
+    def test_settings_via_manifest(self):
+        from benchmark.orchestration.matrix import (
+            ExperimentSpec,
+            build_configs_from_spec,
+        )
+
+        spec = ExperimentSpec(
+            name="jf", dataset={}, matrix={},
+            settings={
+                "copy_ceiling_enabled": "true",
+                "copy_ceiling_max_window_sentences": "2",
+                "evidence_attribution_enabled": True,
+                "evidence_attribution_threshold": "0.8",
+                "answerability_enabled": True,
+                "answerability_sufficiency_threshold": 0.6,
+            },
+        )
+
+        cfg = build_configs_from_spec(spec, base_configs=[_make_config()])[0]
+
+        assert cfg.copy_ceiling_enabled is True
+        assert cfg.copy_ceiling_max_window_sentences == 2
+        assert cfg.evidence_attribution_enabled is True
+        assert cfg.evidence_attribution_threshold == 0.8
+        assert cfg.answerability_enabled is True
+        assert cfg.answerability_sufficiency_threshold == 0.6
+
+    @pytest.mark.parametrize("field,value", [
+        ("copy_ceiling_max_window_sentences", 0),
+        ("evidence_attribution_threshold", 0.0),
+        ("evidence_attribution_threshold", 1.5),
+        ("answerability_sufficiency_threshold", 0.0),
+        ("answerability_sufficiency_threshold", 1.01),
+    ])
+    def test_out_of_range_values_rejected(self, field, value):
+        with pytest.raises(ValueError, match=field):
+            validate_benchmark_config(_make_config(**{field: value}))
+
+
+# ---------------------------------------------------------------------------
+# Reranker candidate pool and provider check (#139)
+# ---------------------------------------------------------------------------
+
+class TestRerankerPoolValidation:
+    def test_reranker_top_k_above_retrieval_top_k_is_rejected(self):
+        cfg = _make_config(
+            retrieval_top_k=5,
+            reranker_model="huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2",
+            reranker_top_k=6,
+        )
+        with pytest.raises(ValueError, match=r"reranker_top_k \(6\).*retrieval_top_k \(5\)"):
+            validate_benchmark_config(cfg)
+
+    def test_reranker_top_k_equal_to_the_pool_is_allowed(self):
+        cfg = _make_config(
+            retrieval_top_k=5,
+            reranker_model="huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2",
+            reranker_top_k=5,
+        )
+        assert validate_benchmark_config(cfg) is cfg
+
+    def test_pool_rule_ignored_without_reranker(self):
+        cfg = _make_config(retrieval_top_k=2, reranker_model=None, reranker_top_k=3)
+        assert validate_benchmark_config(cfg) is cfg
+
+    def test_reranker_top_k_must_be_positive(self):
+        cfg = _make_config(
+            reranker_model="huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2",
+            reranker_top_k=0,
+        )
+        with pytest.raises(ValueError, match="reranker_top_k"):
+            validate_benchmark_config(cfg)
+
+    def test_unknown_reranker_provider_fails_at_config_time(self):
+        cfg = _make_config(reranker_model="cohere:rerank-v3", reranker_top_k=3)
+        with pytest.raises(ValueError, match=r"Unsupported reranker provider 'cohere'.*'huggingface'"):
+            validate_benchmark_config(cfg)
+
+    def test_manifest_with_oversized_reranker_top_k_is_rejected(self):
+        from benchmark.orchestration.matrix import ExperimentSpec, build_configs_from_spec
+
+        spec = ExperimentSpec(
+            name="pool", dataset={}, settings={},
+            matrix={
+                "retrieval_top_k": [4],
+                "reranker_models": ["huggingface:cross-encoder/ms-marco-MiniLM-L-6-v2"],
+                "reranker_top_k": [8],
+            },
+        )
+        with pytest.raises(ValueError, match="reranker_top_k"):
+            build_configs_from_spec(spec, base_configs=[_make_config()])

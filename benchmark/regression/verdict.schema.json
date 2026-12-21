@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Radar proposal verdicts (spec #130, issue #136)",
+  "description": "One record per Radar proposal and protocol stage, written by `python -m benchmark.regression verdict` from a regression comparison.json. Guide: doc/blueprint-regression-benchmark.md, 'Radar proposals'.",
+  "type": "object",
+  "required": ["schema_version", "verdicts"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "verdicts": {"type": "array", "items": {"$ref": "#/$defs/record"}}
+  },
+  "$defs": {
+    "nullable_number": {"type": ["number", "null"]},
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proposal_id", "radar_gap", "stage", "split", "date", "against",
+        "baseline_run", "candidate_run", "manifests", "question_set_sha256",
+        "verdict", "provisional", "primary_metric", "primary_fallback", "n",
+        "delta", "ci95", "breached_guardrails", "skipped_guardrails", "ragas",
+        "reasons", "compute_cost", "config_check"
+      ],
+      "properties": {
+        "proposal_id": {"type": "string", "minLength": 1},
+        "radar_gap": {"type": ["string", "null"]},
+        "stage": {"enum": ["screen", "confirm"]},
+        "split": {"enum": ["dev", "holdout"]},
+        "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+        "against": {"enum": ["baseline", "best"]},
+        "baseline_run": {"type": "string"},
+        "candidate_run": {"type": "string"},
+        "manifests": {"type": "object", "additionalProperties": {"type": "string"}},
+        "question_set_sha256": {"type": ["string", "null"]},
+        "verdict": {"enum": ["accepted", "rejected", "inconclusive"]},
+        "provisional": {"type": "boolean"},
+        "primary_metric": {"type": ["string", "null"]},
+        "primary_fallback": {"type": "boolean"},
+        "n": {"type": ["integer", "null"]},
+        "delta": {"$ref": "#/$defs/nullable_number"},
+        "ci95": {
+          "oneOf": [
+            {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+            {"type": "null"}
+          ]
+        },
+        "breached_guardrails": {"type": "array", "items": {"type": "string"}},
+        "skipped_guardrails": {"type": "array", "items": {"type": "string"}},
+        "ragas": {"enum": ["pending", "confirmed", "vetoed"]},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "compute_cost": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sample_seconds_total", "estimated_cost_usd", "gpu_hours", "wall_hours"],
+          "properties": {
+            "sample_seconds_total": {"$ref": "#/$defs/nullable_number"},
+            "estimated_cost_usd": {"$ref": "#/$defs/nullable_number"},
+            "gpu_hours": {"$ref": "#/$defs/nullable_number"},
+            "wall_hours": {"$ref": "#/$defs/nullable_number"}
+          }
+        },
+        "config_check": {"const": "ok"}
+      }
+    }
+  }
+}

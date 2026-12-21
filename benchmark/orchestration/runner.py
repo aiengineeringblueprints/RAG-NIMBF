@@ -365,6 +365,7 @@ def _run_single_benchmark_impl(
                                     ),
                                     total_seconds=retrieval_result.total_seconds,
                                     answer_valid=True,
+                                    diagnostics=dict(retrieval_result.diagnostics),
                                 )
                             else:
                                 adapter_result = generate_adapter(
@@ -535,6 +536,18 @@ def _run_single_benchmark_impl(
     custom_result = _with_relevant_sentence_recall(
         custom_result, all_sample_metadata, all_contexts
     )
+    # Judge-free families sit next to the custom metrics (spec #133): the
+    # master switch is custom_metrics_enabled, each family has its own.
+    if config.custom_metrics_enabled and _judge_free_metrics_enabled(config):
+        with _stage_timer(stage_timings, "judge_free_metrics", resource_monitor):
+            custom_result = _with_judge_free_metrics(
+                custom_result,
+                config,
+                ground_truths,
+                [r.answer for r in gen_results],
+                all_contexts,
+                [sample.category for sample in run_lineage.samples],
+            )
 
     total_time = time.perf_counter() - run_start
     stage_timings["total"] = total_time
@@ -821,6 +834,107 @@ def _with_relevant_sentence_recall(
         },
         skip_none=True,
     )
+
+
+def _judge_free_metrics_enabled(config) -> bool:
+    return any(
+        getattr(config, switch, False)
+        for switch in (
+            "copy_ceiling_enabled",
+            "evidence_attribution_enabled",
+            "answerability_enabled",
+        )
+    )
+
+
+def _judge_free_embedder(config):
+    """The run's embedder (by its embedding config) for evidence attribution."""
+    from benchmark.embedding import get_embedding_model
+
+    return get_embedding_model(
+        config.embedding_model,
+        config.embedding_base_url(),
+        config.embedding_api_key(),
+        provider=config.embedding_provider,
+    )
+
+
+def _with_judge_free_metrics(
+    custom_result: CustomMetricsResult,
+    config,
+    ground_truths: list[str],
+    answers: list[str],
+    contexts: list[list[str]],
+    categories: list[str | None],
+) -> CustomMetricsResult:
+    """Merge the enabled judge-free metric families (#137) into custom metrics.
+
+    None of them calls an LLM; only evidence attribution embeds text. An
+    embedder that cannot be built leaves attribution absent with a warning.
+    """
+    from benchmark.judge_free_metrics import (
+        compute_answerability_metrics,
+        compute_copy_ceiling_metrics,
+        compute_evidence_attribution_metrics,
+    )
+
+    results = []
+    notes: list[str] = []
+    if config.copy_ceiling_enabled:
+        results.append(
+            compute_copy_ceiling_metrics(
+                ground_truths,
+                answers,
+                contexts,
+                max_window=config.copy_ceiling_max_window_sentences,
+                categories=categories,
+            )
+        )
+    if config.evidence_attribution_enabled:
+        try:
+            embed_documents = _judge_free_embedder(config).embed_documents
+        except Exception as exc:  # noqa: BLE001 - a missing embedder is a skip
+            embed_documents = None
+            notes.append(f"Evidence attribution skipped: no embedder ({exc})")
+        results.append(
+            compute_evidence_attribution_metrics(
+                answers,
+                contexts,
+                embed_documents=embed_documents,
+                threshold=config.evidence_attribution_threshold,
+                embedder_name=f"{config.embedding_provider}/{config.embedding_model}",
+            )
+        )
+    if config.answerability_enabled:
+        results.append(
+            compute_answerability_metrics(
+                ground_truths,
+                answers,
+                contexts,
+                categories=categories,
+                threshold=config.answerability_sufficiency_threshold,
+            )
+        )
+
+    for result in results:
+        if result.metric_means:
+            console.print(
+                "  [dim]Judge-free metrics: "
+                + ", ".join(
+                    f"{key}={value:.3f}" for key, value in result.metric_means.items()
+                )
+                + "[/dim]"
+            )
+        custom_result = _merge_custom_metric_results(
+            custom_result,
+            metric_means=result.metric_means,
+            per_sample=result.per_sample,
+            samples_with_valid_scores=result.samples_with_valid_scores,
+            skip_none=True,
+        )
+    for note in notes:
+        console.print(f"  [yellow]{note}[/yellow]")
+    return custom_result
 
 
 def _with_gold_doc_retrieval_metrics(
