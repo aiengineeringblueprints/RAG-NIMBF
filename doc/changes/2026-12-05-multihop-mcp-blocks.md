@@ -44,7 +44,8 @@ hit@1 0.674, hit@3 0.856, hit@10 0.982, recall@10 0.751, ndcg@10 0.655, BERT 0.7
 | a | internal multihop off | 0.674 | 0.856 | 0.982 | 0.751 | 0.655 | 0.762 | ~60 |
 | a | internal multihop on (rounds=1) | 0.675 | 0.856 | 0.982 | 0.751 | 0.655 | 0.760 | ~60 |
 | b | MCP fixed search | 0.590 | 0.812 | 0.954 | 0.679 | 0.590 | 0.319 | 30.0 |
-| b | MCP agentic 4 rounds | 0.581 | 0.744 | 0.831 | 0.530 | 0.495 | 0.752 | 45.5 |
+| b | ~~MCP agentic 4 rounds~~ (superseded) | ~~0.581~~ | ~~0.744~~ | ~~0.831~~ | ~~0.530~~ | ~~0.495~~ | ~~0.752~~ | ~~45.5~~ |
+| b | MCP agentic 4 rounds, #117 rerun | 0.643 | 0.837 | 0.952 | 0.597 | 0.553 | 0.937 | 79.5 |
 | c | decline_judge off | 0.673 | 0.854 | 0.982 | 0.750 | 0.654 | 0.762 | — |
 | c | decline_judge on | 0.675 | 0.855 | 0.982 | 0.751 | 0.656 | 0.767 | — |
 
@@ -63,7 +64,10 @@ hit@1 0.674, hit@3 0.856, hit@10 0.982, recall@10 0.751, ndcg@10 0.655, BERT 0.7
   burns all 4 rounds on re-phrased searches ("MCP agent exceeded 4 tool
   rounds"), median answer length 3 chars otherwise. The bottleneck on
   MultiHop is the purely lexical corpus-server search, not iteration; the
-  internal hybrid pipeline wins clearly.
+  internal hybrid pipeline wins clearly. *Superseded (#117):* the empty
+  answers came from the broken adapter (#109). The rerun with the fix has 0
+  empty answers, hit@1 0.643 (above b fixed 0.590) and median answer length
+  139 words; see `doc/changes/2026-12-21-block-b-agentic-1000-rerun.md`.
 - **c:** decline judge does not move aggregate metrics (judge cost ~3x). Null
   query behaviour needs the per-category scripts
   (`scripts/retrieval_by_category.py`, `scripts/judge_answers.py`).
@@ -223,7 +227,8 @@ agent (with `lookup` + multiple rounds) commits to answers much more often.
    title visible (answer_valid 73.5 % — a series best; b was 32 %, e 47 %).
    *Superseded comparison (#116):* the e agentic rerun reaches hit@1 0.650
    and answer_valid 99.8 %, so whole documents beat the hybrid for agentic
-   mode too.
+   mode too. The b agentic rerun (#117) reaches hit@1 0.643 and answer_valid
+   100 %, so plain chunks do as well.
 2. **Fixed mode pays a price for the small unit**: hit@1 0.652 vs 0.669
    whole-doc (block e) — slightly below, but still clearly above chunked
    block b (0.590). The title tag alone closes most of the chunked-vs-
@@ -315,7 +320,8 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | a k30 + multihop | 1000 | 0.696 | 0.697 | 0.526 | 0.526 | 3 (3 / 0) | 0 |
 | a k30 | 1000 | 0.694 | 0.695 | 0.526 | 0.527 | 4 (4 / 0) | 0 |
 | b fixed (chunks) | 1000 | 0.380 | 0.643 | 0.539 | 0.850 | 679 (116 / 563) | 0 |
-| b agentic (chunks) | 771 | 0.552 | 0.552 | 0.509 | 0.509 | 0 | 220 |
+| ~~b agentic (chunks)~~ (superseded) | ~~771~~ | ~~0.552~~ | ~~0.552~~ | ~~0.509~~ | ~~0.509~~ | ~~0~~ | ~~220~~ |
+| b agentic (chunks), #117 rerun | 1000 | 0.817 | 0.820 | 0.510 | 0.519 | 33 (26 / 7) | 0 |
 | d Blueprint RAG-only | 500 | 0.702 | 0.702 | 0.521 | 0.521 | 4 (4 / 0) | 0 |
 | d Blueprint + MCP tool | 483 | 0.755 | 0.755 | 0.539 | 0.539 | 0 | 0 |
 | e fixed (whole docs) | 1000 | 0.639 | **0.835** | **0.601** | 0.751 | 401 (116 / 285) | 0 |
@@ -334,7 +340,9 @@ Means differ from the first rescore by at most ~0.02 per cell. The e agentic
 rerun row (#116) comes from
 `results/Enterprise-RAG/transfer-multihop-mcp-e-agentic-1000-r1`, scored in
 the run itself (not by the rescore); its two empty answers are `tool_error`
-failures. The e agentic rerun and h rows count long prose declines as
+failures. The b agentic rerun row (#117) comes from
+`results/Enterprise-RAG/transfer-multihop-mcp-b-agentic-1000-r2`, also scored
+in the run, with no empty answers. The e and b agentic rerun and h rows count long prose declines as
 refusals (#125, `doc/changes/2026-12-19-long-prose-declines.md`); the older
 rows (b, d, f agentic, g) were counted with the short-decline rule only, so
 their refusal counts of long-answer cells are a lower bound.
@@ -366,6 +374,8 @@ their refusal counts of long-answer cells are a lower bound.
   comparison is biased until this is fixed (#109). *Update (#116):* after the
   fix, e agentic has 2 empty answers out of 1000, faithfulness 0.822 and AC
   0.533; the b and f agentic rows are still pre-fix (#117, #118).
+  *Update (#117):* b agentic rerun has 0 empty answers, faithfulness 0.817
+  and AC 0.510; only the f agentic row is still pre-fix (#118).
 - **d Blueprint + MCP tool has the highest raw faithfulness (0.755)** but
   only 326 valid faithfulness scores out of 483 judged answers.
 

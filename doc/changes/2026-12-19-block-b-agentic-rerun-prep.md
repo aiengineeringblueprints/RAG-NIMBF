@@ -156,13 +156,14 @@ uses version 3.
 - `worker plan` on `b-agentic-1000.yaml`: 1000 questions.
 
 ## Follow-ups
-- **Run the 1000-question rerun** (#117, open), about 8 h on the Spark:
+- **Done 2026-12-21:** see `doc/changes/2026-12-21-block-b-agentic-1000-rerun.md`.
+- ~~Run the 1000-question rerun~~ (#117), about 8 h on the Spark:
   `python -m benchmark.worker run experiments/transfer/multihop-mcp/b-agentic-1000.yaml --keep-going --run-dir results/Enterprise-RAG/transfer-multihop-mcp-b-agentic-1000-r2`.
   A start on 2026-12-19 (run dir `...-b-agentic-1000-r1`) was stopped by
   hand after about 75 seconds; leave that dir as it is and use a fresh
   one, so the run does not depend on which adapter code the stopped start
   used (#119 and #124 change the adapter).
-- Then: `scripts/compare_agentic_rerun.py` on the rerun, every empty answer
+- ~~Then:~~ (done) `scripts/compare_agentic_rerun.py` on the rerun, every empty answer
   with its `failure_kind`, mark the wave-4 b agentic numbers superseded in
   `doc/changes/2026-12-05-multihop-mcp-blocks.md` (wave-4 table, rescore
   table, findings), `doc/changes/2026-12-15-agentic-mcp-empty-answers.md`
