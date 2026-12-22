@@ -93,7 +93,7 @@ Dein RAG-Service muss einen JSON `POST`-Endpunkt anbieten. Das Framework sendet:
 }
 ```
 
-Die Referenzantwort (`ground_truth`) wird **nicht** mitgeschickt, weil das System sie sonst einfach zurückgeben könnte. Nur per Opt-in (`RAG_HTTP_SEND_GROUND_TRUTH=true`) landet sie im Payload; die Ergebnisse dieses Laufs sind dann als Benchmark ungültig. Details: [External RAG System Usage](External_RAG_System_Usage.md#request-contract).
+The reference answer (`ground_truth`) is **not** sent, because the system could simply echo it back. It is added to the payload only on opt-in (`RAG_HTTP_SEND_GROUND_TRUTH=true`), and the results of such a run are not valid benchmark scores. Details: [External RAG System Usage](External_RAG_System_Usage.md#request-contract).
 
 Empfohlene Antwort:
 

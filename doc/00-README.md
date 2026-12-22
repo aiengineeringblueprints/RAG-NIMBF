@@ -32,7 +32,7 @@ All documents in `doc/` are listed below, grouped by purpose. Status legend:
 
 | Document | Status | Contents |
 |----------|--------|----------|
-| [External RAG System Usage](External_RAG_System_Usage.md) | current | HTTP adapter in depth: request/response contract, dotted fields, auth headers, token/cost fields, env vars, plugin loading via `RAG_ADAPTER_MODULES` |
+| [External RAG System Usage](External_RAG_System_Usage.md) | current | HTTP adapter in depth: request/response contract (reference answer withheld; unsafe `RAG_HTTP_SEND_GROUND_TRUTH` opt-in), dotted fields, auth headers, token/cost fields, env vars, plugin loading via `RAG_ADAPTER_MODULES` |
 | [External RAG Python Adapter](External_RAG_Python_Adapter.md) | current | Python plugin adapter without HTTP: skeleton, `RagSystemOutput` fields, component sweep options, component injection (`supports_components` / `RAG_ADAPTER_ACCEPTS`) |
 | [Managed RAG System Usage](Managed_RAG_System_Usage.md) | current | Managed/hosted adapters with their own index lifecycle (`rag_managed_*` config, `ingest()` protocol, OptimiseRAG reference, how to add another provider) |
 | [Benchmark Your Parser](Benchmark_Your_Parser.md) | current | Parser adapter family: `benchmark/parsing/` protocol, HTTP parser adapter, `PARSER_*` config, corpus parsing |

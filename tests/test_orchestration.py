@@ -276,6 +276,23 @@ def test_http_send_ground_truth_is_read_as_bool_from_manifest_and_clearml(
     assert from_clearml.rag_http_send_ground_truth is expected
 
 
+def test_http_ground_truth_opt_in_never_shares_a_run_key(monkeypatch):
+    _base_env(monkeypatch)
+    spec = ExperimentSpec(
+        name="http-ground-truth-sweep",
+        dataset={},
+        settings={
+            "rag_system_adapter": "http",
+            "rag_http_endpoint_url": "http://rag.local/query",
+        },
+        matrix={"rag_http_send_ground_truth": [False, True]},
+    )
+
+    withheld, exposed = build_configs_from_spec(spec)
+
+    assert exposed.name == f"{withheld.name}_unsafe-gt"
+
+
 def test_managed_matrix_names_cover_all_effective_sweep_dimensions(monkeypatch):
     _base_env(monkeypatch)
     spec = ExperimentSpec(

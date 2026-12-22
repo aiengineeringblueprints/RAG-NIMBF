@@ -400,6 +400,9 @@ class BenchmarkConfig:
             parts += f"_{self.vector_db_backend}"
         if self.rag_system_adapter != "internal":
             parts += f"_{self.rag_system_adapter}"
+        if self.rag_system_adapter == "http" and self.rag_http_send_ground_truth:
+            # Keeps resume files and reports apart from valid runs (#39).
+            parts += "_unsafe-gt"
         if self.rag_system_adapter not in {"internal", "http"}:
             # Managed sweeps often vary provider-specific JSON and sampling
             # fields. Include the complete effective surface in the run key so

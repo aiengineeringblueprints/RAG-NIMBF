@@ -49,7 +49,7 @@ For every benchmark sample, the framework sends a JSON `POST` body:
 
 The reference answer is **not** sent: a system that can read it could echo it back, and its scores would be worthless.
 
-If an experiment genuinely needs it (for example a self-RAG study), set `RAG_HTTP_SEND_GROUND_TRUTH=true`, or `rag_http_send_ground_truth: true` under `settings:` in a manifest. The payload then carries an extra `ground_truth` field. **This invalidates benchmark integrity:** do not report those scores or compare them with other runs. The adapter logs a warning, but result files and MLflow do not mark the run, so label it yourself (for example through the manifest's `experiment_name`).
+If an experiment genuinely needs it (for example a self-RAG study), set `RAG_HTTP_SEND_GROUND_TRUTH=true`, or `rag_http_send_ground_truth: true` under `settings:` in a manifest. The payload then carries an extra `ground_truth` field. **This invalidates benchmark integrity:** do not report those scores or compare them with other runs. The adapter logs a warning, and the config name ends in `_unsafe-gt`, so these results stay apart from valid runs in reports, MLflow and resumable run directories.
 
 The `metadata` object is the dataset's per-sample metadata with the RAGBench sentence labels removed. It can still hold other gold labels (for example `supporting_facts` or `answer_patterns`), so check what your dataset puts there before pointing the benchmark at a system you do not trust.
 
