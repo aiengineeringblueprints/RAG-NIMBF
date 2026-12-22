@@ -235,6 +235,9 @@ class BenchmarkConfig:
     rag_http_headers: str | None = None
     rag_http_auth_header: str | None = None
     rag_http_auth_value: str | None = None
+    # Opt-in only: POSTing the reference answer to the system under test
+    # invalidates the benchmark (issue #39).
+    rag_http_send_ground_truth: bool = False
     # Document parser adapter (OCR benchmarking, ADR-005). Empty means no
     # parser is used; otherwise a registered name or an explicit plugin
     # module/attribute pair.
@@ -1147,6 +1150,7 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
     rag_http_headers = os.getenv("RAG_HTTP_HEADERS") or None
     rag_http_auth_header = os.getenv("RAG_HTTP_AUTH_HEADER") or None
     rag_http_auth_value = os.getenv("RAG_HTTP_AUTH_VALUE") or None
+    rag_http_send_ground_truth = _env_bool("RAG_HTTP_SEND_GROUND_TRUTH", False)
     if rag_system_adapter == "http" and not rag_http_endpoint_url:
         raise ValueError(
             "RAG_HTTP_ENDPOINT_URL is required when RAG_SYSTEM_ADAPTER=http"
@@ -1528,6 +1532,7 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
                     rag_http_headers=rag_http_headers,
                     rag_http_auth_header=rag_http_auth_header,
                     rag_http_auth_value=rag_http_auth_value,
+                    rag_http_send_ground_truth=rag_http_send_ground_truth,
                     parser_adapter=parser_adapter,
                     parser_version=parser_version,
                     parser_adapter_modules=parser_adapter_modules,

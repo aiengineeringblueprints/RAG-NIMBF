@@ -25,6 +25,7 @@ templates, vector backend, and evaluator settings belong in `experiments/*.yaml`
 | `RAG_HTTP_CONTEXTS_FIELD` | Dotted response path for contexts; defaults to `contexts`. |
 | `RAG_HTTP_METADATA_FIELD` | Dotted response path for retrieval metadata; defaults to `metadata`. |
 | `RAG_HTTP_TIMINGS_FIELD` | Dotted response path for timing data; defaults to `timings`. |
+| `RAG_HTTP_SEND_GROUND_TRUTH` | Adds `ground_truth` to the request payload; defaults to `false`. Invalidates benchmark integrity. |
 
 Details, request/response contract, auth: [External_RAG_System_Usage.md](External_RAG_System_Usage.md).
 

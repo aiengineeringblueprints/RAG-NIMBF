@@ -28,6 +28,7 @@ class DummyConfig:
     rag_http_headers: str | None = None
     rag_http_auth_header: str | None = None
     rag_http_auth_value: str | None = None
+    rag_http_send_ground_truth: bool = False
 
 
 class CustomAdapter:
@@ -84,6 +85,49 @@ def test_http_adapter_normalizes_nested_response(monkeypatch):
     assert output.total_seconds == 0.5
     assert output.token_count == 10
     assert output.tokens_per_second == 20.0
+
+
+def _http_payload(monkeypatch, config) -> dict:
+    """Return the JSON body the HTTP adapter POSTs for one labelled sample."""
+    captured = {}
+
+    def fake_urlopen(req, timeout):
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return FakeResponse({"result": {"answer": "42"}})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    sample = {
+        "question": "What?",
+        "ground_truth": "the reference answer",
+        "context": "the gold context",
+        "metadata": {"id": "s-1"},
+    }
+    HttpRagAdapter.from_config(config).answer(sample, config)
+    return captured["body"]
+
+
+def test_http_adapter_payload_withholds_ground_truth(monkeypatch):
+    assert _http_payload(monkeypatch, DummyConfig()) == {
+        "question": "What?",
+        "metadata": {"id": "s-1"},
+        "config": {
+            "name": "cfg",
+            "retrieval_top_k": 3,
+            "prompt_template": "concise",
+            "dataset_name": "dummy",
+        },
+    }
+
+
+def test_http_adapter_payload_includes_ground_truth_only_on_opt_in(
+    monkeypatch, caplog
+):
+    config = DummyConfig(rag_http_send_ground_truth=True)
+
+    body = _http_payload(monkeypatch, config)
+
+    assert body["ground_truth"] == "the reference answer"
+    assert "benchmark integrity" in caplog.text
 
 
 def test_get_rag_adapter_returns_managed_internal_adapter():

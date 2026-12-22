@@ -84,7 +84,6 @@ Dein RAG-Service muss einen JSON `POST`-Endpunkt anbieten. Das Framework sendet:
 {
   "question": "What is the answer?",
   "metadata": {"id": "sample-1"},
-  "ground_truth": "Expected answer",
   "config": {
     "name": "my-rag-eval",
     "retrieval_top_k": 5,
@@ -93,6 +92,8 @@ Dein RAG-Service muss einen JSON `POST`-Endpunkt anbieten. Das Framework sendet:
   }
 }
 ```
+
+Die Referenzantwort (`ground_truth`) wird **nicht** mitgeschickt, weil das System sie sonst einfach zurückgeben könnte. Nur per Opt-in (`RAG_HTTP_SEND_GROUND_TRUTH=true`) landet sie im Payload; die Ergebnisse dieses Laufs sind dann als Benchmark ungültig. Details: [External RAG System Usage](External_RAG_System_Usage.md#request-contract).
 
 Empfohlene Antwort:
 

@@ -402,6 +402,7 @@ def _coerce_field_value(key: str, value: Any) -> Any:
         "retrieval_use_hyde",
         "retrieval_multihop",
         "retrieval_keyword_enabled",
+        "rag_http_send_ground_truth",
         "rag_managed_reuse_resources",
         "rag_managed_cleanup",
         "llm_answer_value_fallback",

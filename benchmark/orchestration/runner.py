@@ -316,9 +316,8 @@ def _run_single_benchmark_impl(
             # RAGBench sentence labels are evaluation ground truth: the system
             # under test must never see them. Strip them from the sample handed
             # to adapters and checkpoints; the full metadata stays on ``sample``
-            # for the metric. (The reference ``ground_truth`` answer is a
-            # separate, pre-existing exposure of HTTP adapters — tracked in
-            # issue #39.)
+            # for the metric. (``ground_truth`` stays on the adapter sample for
+            # in-process adapters; the HTTP adapter only sends it on opt-in.)
             adapter_sample = {
                 **sample,
                 "metadata": strip_sentence_label_metadata(

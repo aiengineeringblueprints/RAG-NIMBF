@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.error
 import urllib.request
@@ -10,6 +11,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from benchmark.adapters.base import AdapterCapabilities, RagSystemOutput
+
+logger = logging.getLogger(__name__)
 
 
 def _lookup(data: dict[str, Any], path: str, default: Any = None) -> Any:
@@ -66,6 +69,7 @@ class HttpRagAdapter:
     metadata_field: str = "metadata"
     timings_field: str = "timings"
     headers: dict[str, str] | None = None
+    send_ground_truth: bool = False
 
     name: str = "http"
 
@@ -90,6 +94,13 @@ class HttpRagAdapter:
             headers.update({str(k): str(v) for k, v in parsed.items()})
         if config.rag_http_auth_header and config.rag_http_auth_value:
             headers[config.rag_http_auth_header] = config.rag_http_auth_value
+        send_ground_truth = bool(getattr(config, "rag_http_send_ground_truth", False))
+        if send_ground_truth:
+            logger.warning(
+                "RAG_HTTP_SEND_GROUND_TRUTH is enabled: the system under test "
+                "receives the reference answer, which invalidates benchmark "
+                "integrity. Do not report or compare these scores."
+            )
         return cls(
             endpoint_url=config.rag_http_endpoint_url,
             timeout_seconds=config.rag_http_timeout_seconds,
@@ -98,6 +109,7 @@ class HttpRagAdapter:
             metadata_field=config.rag_http_metadata_field,
             timings_field=config.rag_http_timings_field,
             headers=headers,
+            send_ground_truth=send_ground_truth,
         )
 
     def prepare(
@@ -112,7 +124,6 @@ class HttpRagAdapter:
         payload = {
             "question": sample["question"],
             "metadata": sample.get("metadata", {}),
-            "ground_truth": sample.get("ground_truth"),
             "config": {
                 "name": config.name,
                 "retrieval_top_k": config.retrieval_top_k,
@@ -120,6 +131,8 @@ class HttpRagAdapter:
                 "dataset_name": config.dataset_name,
             },
         }
+        if self.send_ground_truth:
+            payload["ground_truth"] = sample.get("ground_truth")
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             self.endpoint_url,

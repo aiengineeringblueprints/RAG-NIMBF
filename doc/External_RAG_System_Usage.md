@@ -38,7 +38,6 @@ For every benchmark sample, the framework sends a JSON `POST` body:
   "metadata": {
     "id": "sample-1"
   },
-  "ground_truth": "Expected answer",
   "config": {
     "name": "recursive_cs1000_co200_model_llm_concise_http",
     "retrieval_top_k": 5,
@@ -47,6 +46,12 @@ For every benchmark sample, the framework sends a JSON `POST` body:
   }
 }
 ```
+
+The reference answer is **not** sent: a system that can read it could echo it back, and its scores would be worthless.
+
+If an experiment genuinely needs it (for example a self-RAG study), set `RAG_HTTP_SEND_GROUND_TRUTH=true`, or `rag_http_send_ground_truth: true` under `settings:` in a manifest. The payload then carries an extra `ground_truth` field. **This invalidates benchmark integrity:** do not report those scores or compare them with other runs. The adapter logs a warning, but result files and MLflow do not mark the run, so label it yourself (for example through the manifest's `experiment_name`).
+
+The `metadata` object is the dataset's per-sample metadata with the RAGBench sentence labels removed. It can still hold other gold labels (for example `supporting_facts` or `answer_patterns`), so check what your dataset puts there before pointing the benchmark at a system you do not trust.
 
 Your service should return a JSON object.
 
@@ -206,6 +211,7 @@ RAG_ADAPTER_MODULES=my_package.my_adapter RAG_SYSTEM_ADAPTER=myrag python main.p
 | `RAG_HTTP_HEADERS` | JSON object of static request headers. |
 | `RAG_HTTP_AUTH_HEADER` | Optional single auth header name. |
 | `RAG_HTTP_AUTH_VALUE` | Optional single auth header value. |
+| `RAG_HTTP_SEND_GROUND_TRUTH` | Send the reference answer to the service. Default `false`; invalidates the benchmark. |
 | `DATASET_NAME` | Built-in dataset name, or `jsonl`/`csv` for local files. |
 | `DATASET_PATH` | Required for local JSONL/CSV datasets. |
 | `DATASET_QUESTION_FIELD` | Question field name for local datasets. |

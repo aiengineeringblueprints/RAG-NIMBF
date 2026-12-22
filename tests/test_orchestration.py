@@ -255,6 +255,27 @@ def test_clearml_parameters_exclude_secret_fields(monkeypatch):
     assert "ingestion_options_json" not in params
 
 
+@pytest.mark.parametrize(("raw", "expected"), [("false", False), ("true", True)])
+def test_http_send_ground_truth_is_read_as_bool_from_manifest_and_clearml(
+    monkeypatch, raw, expected
+):
+    _base_env(monkeypatch)
+    spec = ExperimentSpec(
+        name="http-ground-truth",
+        dataset={},
+        settings={"rag_http_send_ground_truth": raw},
+        matrix={},
+    )
+
+    from_manifest = build_configs_from_spec(spec)[0]
+    from_clearml = config_from_clearml_parameters(
+        build_configs_from_spec()[0], {"rag_http_send_ground_truth": raw}
+    )
+
+    assert from_manifest.rag_http_send_ground_truth is expected
+    assert from_clearml.rag_http_send_ground_truth is expected
+
+
 def test_managed_matrix_names_cover_all_effective_sweep_dimensions(monkeypatch):
     _base_env(monkeypatch)
     spec = ExperimentSpec(
