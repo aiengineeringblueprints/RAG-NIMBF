@@ -153,6 +153,7 @@ None. Compare b agentic with the #117 rerun row, not the wave-4 row.
   dir, so old and new rows are computed the same way.
 
 ## Follow-ups
-- Block f agentic rerun (#118), same procedure.
+- Block f agentic rerun (#118), same procedure: done, see
+  `doc/changes/2026-12-22-block-f-agentic-rerun.md`.
 - Forced final answers (302 of 1000 with 4 rounds): revisit after #126
   shows whether more rounds help block e.

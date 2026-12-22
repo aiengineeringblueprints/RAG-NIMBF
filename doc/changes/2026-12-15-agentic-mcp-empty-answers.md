@@ -128,7 +128,8 @@ metrics (blocks b, e, f) carry the same distortion; the reruns in #116–#118
 replace them.
 
 ## Follow-ups
-- Set `mcp_agent_tool_result_char_budget` in the f agentic manifest and
+- (done, #118: `doc/changes/2026-12-22-block-f-agentic-rerun.md`)
+  Set `mcp_agent_tool_result_char_budget` in the f agentic manifest and
   rerun that cell (#118); ~~full 1000-question rerun of e (#116)~~ done, see
   `doc/changes/2026-12-17-block-e-agentic-1000-rerun.md`; ~~b (#117)~~ done,
   see `doc/changes/2026-12-21-block-b-agentic-1000-rerun.md`.

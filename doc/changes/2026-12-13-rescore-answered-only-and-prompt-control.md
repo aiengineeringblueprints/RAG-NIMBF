@@ -64,6 +64,8 @@ artificially good. Raw means stay in the output for transparency.
   answers; see `doc/changes/2026-12-17-block-e-agentic-1000-rerun.md`.
   *Superseded for b agentic (#117):* the rerun has 0 empty answers; see
   `doc/changes/2026-12-21-block-b-agentic-1000-rerun.md`.
+  *Superseded for f agentic (#118):* the rerun has 1 empty answer; see
+  `doc/changes/2026-12-22-block-f-agentic-rerun.md`.
 - The judge of the overnight rescore was `openai:deepseek-v4-flash`
   (thinking control `none`, 16384 max tokens). It failed on 249 samples:
   48 `LLMDidNotFinishException` (output degenerated into repeating the

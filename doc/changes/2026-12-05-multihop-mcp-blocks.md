@@ -212,7 +212,8 @@ preselect-r1`, 2 × 1000 samples, zero transport failures.
 | Cell | hit@1 | hit@3 | hit@5 | hit@10 | nDCG@10 | recall@10 | answer_valid | Ø input tok |
 |---|---|---|---|---|---|---|---|---|
 | fixed | 0.652 | 0.848 | 0.907 | 0.950 | 0.579 | 0.625 | 33.9 % | ~1.4k |
-| agentic | **0.584** | **0.723** | **0.760** | **0.775** | **0.462** | 0.471 | **73.5 %** | ~14.7k |
+| ~~agentic~~ (superseded, see below) | ~~0.584~~ | ~~0.723~~ | ~~0.760~~ | ~~0.775~~ | ~~0.462~~ | ~~0.471~~ | ~~73.5 %~~ | ~~14.7k~~ |
+| agentic, #118 rerun | 0.674 | 0.841 | 0.890 | 0.920 | 0.532 | 0.543 | 99.9 % | ~18.1k |
 
 New metric `answer_in_context` (also PR #107): fraction of answer tokens
 supported verbatim by the context — 0.952 (fixed, n=340 non-refusals) vs
@@ -220,10 +221,19 @@ supported verbatim by the context — 0.952 (fixed, n=340 non-refusals) vs
 answer_valid 33.9 %) shows the agent-mode advantage is partly a *refusal
 rate* effect: with 512-char chunks the fixed pipeline refuses far more, the
 agent (with `lookup` + multiple rounds) commits to answers much more often.
+(The agentic value is from the broken wave-4 run, see below; the #118 rerun
+has 0.837.)
+
+**Superseded (2026-12-22, #118):** the wave-4 agentic row came from the
+broken adapter (265 of 1000 answers empty, #109). The rerun with the fix
+has 1 empty answer and is in
+`results/Enterprise-RAG/transfer-multihop-mcp-f-agentic-1000-r1`; details in
+`doc/changes/2026-12-22-block-f-agentic-rerun.md`. Findings 1 and 3 and the
+wave-4 conclusion below describe the broken run.
 
 **Findings:**
 
-1. **The hybrid restores agentic retrieval**: hit@1 0.584 vs 0.343 in block
+1. ~~**The hybrid restores agentic retrieval**~~ (superseded, #118): hit@1 0.584 vs 0.343 in block
    e agentic (+0.241), matching block b agentic (0.581, wave 4; superseded by the #117 rerun) while keeping the
    title visible (answer_valid 73.5 % — a series best; b was 32 %, e 47 %).
    *Superseded comparison (#116):* the e agentic rerun reaches hit@1 0.650
@@ -238,12 +248,19 @@ agent (with `lookup` + multiple rounds) commits to answers much more often.
    agent failures are partial completions (round budget 4 exhausted), mean
    2.87 rounds per question.
 
-**Wave-4 conclusion:** unit choice is a fixed-vs-agentic trade-off, and the
+**Wave-4 conclusion** (agentic part revised after #116–#118, see the end of
+this section)**:** unit choice is a fixed-vs-agentic trade-off, and the
 hybrid is the best single compromise: fixed mode should still use whole
 documents (`--chunk-size 0 --normalize-scores`), agentic mode should use
 the hybrid (`--preselect-docs 5 --normalize-scores`). Both beats and the
 RAGAS rescore (faithfulness + answer_correctness over all cells) are the
 remaining work for the series write-up.
+
+*Revised (#118):* for agentic mode the hybrid still is the recommendation.
+On post-fix, paired numbers it beats plain chunks on answer correctness
+(+0.036), is not distinguishable from whole documents on answer scores, and
+needs the fewest input tokens (~18k vs ~33k and ~63k). It retrieves fewer
+gold documents in the top 10 than both.
 
 ## Literature comparison (2026-12-11)
 
@@ -255,7 +272,7 @@ literature.
 bge-reranker-large, 256-token chunks over the full corpus) reaches
 Hits@10 0.7467 / Hits@4 0.6625 / MRR@10 0.586 (ada-002 + reranker: 0.7059).
 Our fixed cells reach 0.95 hit@10 (whole-doc block e: 0.955, block f: 0.950)
-and agentic 0.775 (block f) — **above the paper's best**, but not directly
+and agentic 0.920 (block f, #118 rerun) — **above the paper's best**, but not directly
 comparable: our retrieval unit is whole documents (or top-5-doc preselected
 chunks with title tags), which is a coarser unit than their 256-token chunks,
 so hits are easier. The direction of the comparison still holds: chunk-level
@@ -265,10 +282,11 @@ our results are at or beyond the published state of the art for this dataset.
 **Generation.** The paper reports plain accuracy (no RAGAS): with retrieved
 chunks GPT-4 0.56, ChatGPT 0.44, Claude-2.1 0.52, PaLM 0.47, Mixtral-8x7B
 0.32, Llama-2-70B 0.28; with ground-truth evidence GPT-4 only reaches 0.89
-— multi-hop reasoning is hard even under ideal retrieval. Our answer_valid
-73.5 % (block f agentic) against a qwen3.8-27b generator is favourable in
-that light (answer_valid is not identical to exact-match accuracy, but the
-gap to 0.56 GPT-4-era numbers is far larger than metric strictness explains).
+— multi-hop reasoning is hard even under ideal retrieval. These cells do not
+measure exact-match accuracy, so our generation quality cannot be compared
+with these numbers. In particular, answer_valid only says that an agentic
+answer is not empty (99.9 % in the #118 rerun of block f), not that it is
+correct.
 
 **RAGAS faithfulness.** The MultiHop-RAG paper does not report RAGAS
 metrics at all. Reference values from the RAGAS literature: the RAGAS paper
@@ -279,8 +297,9 @@ datasets, and ~0.5 (half the answer claims unsupported) is a regular
 finding on hard multi-hop data. A 2025 study of agentic RAG faithfulness
 (MDPI BDCC 9(12):309, e-governance) finds agentic systems do *not*
 systematically beat simple RAG on faithfulness despite better answer
-quality — consistent with our pattern (agentic: higher answer_valid, lower
-per-answer groundedness).
+quality. The wave-4 numbers showed lower per-answer groundedness for agentic
+mode, but the post-fix reruns (#116–#118) do not: block f has answered-only
+faithfulness 0.825 agentic against 0.609 fixed.
 
 **Interpretation for our rescore.** Our raw faithfulness means (0.37–0.70)
 include refusal samples, which score ≈0 by construction and mechanically
@@ -329,7 +348,8 @@ unnecessary. AC = answer_correctness. "Judged" = samples sent to the judge
 | ~~e agentic (whole docs)~~ (superseded) | ~~463~~ | ~~0.599~~ | ~~0.599~~ | ~~0.555~~ | ~~0.555~~ | ~~0~~ | ~~528~~ |
 | e agentic (whole docs), #116 rerun | 998 | 0.822 | 0.827 | 0.533 | 0.538 | 26 (21 / 5) | 2 |
 | f fixed (hybrid) | 1000 | 0.339 | 0.609 | 0.547 | 0.829 | 659 (116 / 543) | 0 |
-| f agentic (hybrid) | 726 | 0.572 | 0.572 | 0.513 | 0.513 | 0 | 265 |
+| ~~f agentic (hybrid)~~ (superseded) | ~~726~~ | ~~0.572~~ | ~~0.572~~ | ~~0.513~~ | ~~0.513~~ | ~~0~~ | ~~265~~ |
+| f agentic (hybrid), #118 rerun | 1000 | 0.819 | 0.825 | 0.544 | 0.554 | 39 (27 / 12) | 1 |
 | g Concise (100 q, e fixed) | 100 | 0.592 | 0.883 | 0.544 | 0.718 | 49 (12 / 37) | 0 |
 | g Detailed (100 q, e fixed) | 100 | **0.884** | 0.884 | 0.517 | 0.517 | 0 (0 / 0) | 0 |
 | g2 answer_partial (100 q, e fixed) | 100 | 0.579 | 0.757 | **0.662** | 0.767 | 32 (12 / 20) | 0 |
@@ -343,9 +363,12 @@ rerun row (#116) comes from
 the run itself (not by the rescore); its two empty answers are `tool_error`
 failures. The b agentic rerun row (#117) comes from
 `results/Enterprise-RAG/transfer-multihop-mcp-b-agentic-1000-r2`, also scored
-in the run, with no empty answers. The e and b agentic rerun and h rows count long prose declines as
+in the run, with no empty answers. The f agentic rerun row (#118) comes from
+`results/Enterprise-RAG/transfer-multihop-mcp-f-agentic-1000-r1`, also scored
+in the run; its one empty answer is an `agent` failure. The e, b and f
+agentic rerun and h rows count long prose declines as
 refusals (#125, `doc/changes/2026-12-19-long-prose-declines.md`); the older
-rows (b, d, f agentic, g) were counted with the short-decline rule only, so
+rows (d, g) were counted with the short-decline rule only, so
 their refusal counts of long-answer cells are a lower bound.
 
 **Findings.**
@@ -376,7 +399,8 @@ their refusal counts of long-answer cells are a lower bound.
   fix, e agentic has 2 empty answers out of 1000, faithfulness 0.822 and AC
   0.533; the b and f agentic rows are still pre-fix (#117, #118).
   *Update (#117):* b agentic rerun has 0 empty answers, faithfulness 0.817
-  and AC 0.510; only the f agentic row is still pre-fix (#118).
+  and AC 0.510. *Update (#118):* f agentic rerun has 1 empty answer,
+  faithfulness 0.819 and AC 0.544; no agentic row is pre-fix any more.
 - **d Blueprint + MCP tool has the highest raw faithfulness (0.755)** but
   only 326 valid faithfulness scores out of 483 judged answers.
 

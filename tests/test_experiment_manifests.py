@@ -128,3 +128,40 @@ def test_multihop_block_b_agentic_rerun_manifest_uses_budget_on_1000_questions()
     assert config.ragas_enabled is True
     assert list(config.ragas_metrics) == ["faithfulness", "answer_correctness"]
     assert config.eval_critic_llm == "openai:deepseek-v4-flash"
+
+
+def _assert_block_f_agentic_config(config, sample_size, budget):
+    assert config.dataset_sample_size == sample_size
+    assert config.mcp_execution_mode == "agentic"
+    assert config.mcp_max_agent_rounds == 4
+    assert config.mcp_agent_tool_result_char_budget == budget
+    assert config.retrieval_top_k == 10
+    assert config.chunk_size == 512
+    assert config.chunk_overlap == 64
+    assert config.prompt_template == "concise"
+    assert config.ragas_enabled is True
+    assert list(config.ragas_metrics) == ["faithfulness", "answer_correctness"]
+    assert config.eval_critic_llm == "openai:deepseek-v4-flash"
+    assert "--preselect-docs" in config.mcp_args_json
+
+
+def test_multihop_block_f_agentic_budget_sample_manifest_uses_budget_on_100_questions():
+    """#118: block-f agentic cell, 100-question sample to choose the budget."""
+    spec = load_experiment_spec(
+        EXPERIMENTS_DIR / "transfer" / "multihop-mcp" / "f-agentic-118.yaml"
+    )
+    configs = build_configs_from_spec(spec)
+
+    assert len(configs) == 1
+    _assert_block_f_agentic_config(configs[0], 100, 240000)
+
+
+def test_multihop_block_f_agentic_rerun_manifest_uses_budget_on_1000_questions():
+    """#118: block-f agentic cell rerun on 1000 questions with the #109 fix."""
+    spec = load_experiment_spec(
+        EXPERIMENTS_DIR / "transfer" / "multihop-mcp" / "f-agentic-1000.yaml"
+    )
+    configs = build_configs_from_spec(spec)
+
+    assert len(configs) == 1
+    _assert_block_f_agentic_config(configs[0], 1000, 240000)
