@@ -134,7 +134,9 @@ the #116 rerun row, not the wave-3 row.
   computed the same way.
 
 ## Follow-ups
-- b and f agentic reruns (#117, #118).
+- b and f agentic reruns (#117, #118): done. The f agentic numbers quoted
+  above are superseded, see
+  `doc/changes/2026-12-22-block-f-agentic-rerun.md`.
 - ~~Count long prose declines as refusals, or report them separately (#125).~~
   Done: counted as refusals (`doc/changes/2026-12-19-long-prose-declines.md`).
 - `lookup` tool errors when the agent leaves out `source_id`: return a
