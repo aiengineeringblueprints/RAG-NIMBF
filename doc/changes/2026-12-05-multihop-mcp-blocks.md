@@ -221,6 +221,8 @@ supported verbatim by the context — 0.952 (fixed, n=340 non-refusals) vs
 answer_valid 33.9 %) shows the agent-mode advantage is partly a *refusal
 rate* effect: with 512-char chunks the fixed pipeline refuses far more, the
 agent (with `lookup` + multiple rounds) commits to answers much more often.
+(The agentic value is from the broken wave-4 run, see below; the #118 rerun
+has 0.837.)
 
 **Superseded (2026-12-22, #118):** the wave-4 agentic row came from the
 broken adapter (265 of 1000 answers empty, #109). The rerun with the fix
@@ -280,10 +282,11 @@ our results are at or beyond the published state of the art for this dataset.
 **Generation.** The paper reports plain accuracy (no RAGAS): with retrieved
 chunks GPT-4 0.56, ChatGPT 0.44, Claude-2.1 0.52, PaLM 0.47, Mixtral-8x7B
 0.32, Llama-2-70B 0.28; with ground-truth evidence GPT-4 only reaches 0.89
-— multi-hop reasoning is hard even under ideal retrieval. Our answer_valid
-99.9 % (block f agentic, #118 rerun) against a qwen3.8-27b generator is favourable in
-that light (answer_valid is not identical to exact-match accuracy, but the
-gap to 0.56 GPT-4-era numbers is far larger than metric strictness explains).
+— multi-hop reasoning is hard even under ideal retrieval. These cells do not
+measure exact-match accuracy, so our generation quality cannot be compared
+with these numbers. In particular, answer_valid only says that an agentic
+answer is not empty (99.9 % in the #118 rerun of block f), not that it is
+correct.
 
 **RAGAS faithfulness.** The MultiHop-RAG paper does not report RAGAS
 metrics at all. Reference values from the RAGAS literature: the RAGAS paper
@@ -294,8 +297,9 @@ datasets, and ~0.5 (half the answer claims unsupported) is a regular
 finding on hard multi-hop data. A 2025 study of agentic RAG faithfulness
 (MDPI BDCC 9(12):309, e-governance) finds agentic systems do *not*
 systematically beat simple RAG on faithfulness despite better answer
-quality — consistent with our pattern (agentic: higher answer_valid, lower
-per-answer groundedness).
+quality. The wave-4 numbers showed lower per-answer groundedness for agentic
+mode, but the post-fix reruns (#116–#118) do not: block f has answered-only
+faithfulness 0.825 agentic against 0.609 fixed.
 
 **Interpretation for our rescore.** Our raw faithfulness means (0.37–0.70)
 include refusal samples, which score ≈0 by construction and mechanically
