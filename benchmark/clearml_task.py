@@ -203,7 +203,11 @@ def _coerce_config_value(key: str, value: Any) -> Any:
         return int(value)
     if key in {"rag_http_timeout_seconds", "retrieval_mmr_lambda", "eval_critic_temperature"}:
         return float(value)
-    if key in {"retrieval_use_hyde", "llm_answer_value_fallback"}:
+    if key in {
+        "retrieval_use_hyde",
+        "llm_answer_value_fallback",
+        "rag_http_send_ground_truth",
+    }:
         return _to_bool(value)
     return str(value) if value is not None else None
 

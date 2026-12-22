@@ -387,6 +387,20 @@ class TestGetAllCombinations:
         assert configs[0].rag_http_answer_field == "result.answer"
         assert configs[0].rag_http_contexts_field == "result.contexts"
 
+    @pytest.mark.parametrize(
+        ("env_value", "expected"),
+        [(None, False), ("false", False), ("true", True)],
+    )
+    def test_http_send_ground_truth_is_opt_in(self, monkeypatch, env_value, expected):
+        monkeypatch.setenv("LLM_MODELS", "ollama:gemma3:4b")
+        monkeypatch.setenv("EMBEDDING_MODELS", "nomic-embed-text:latest")
+        if env_value is not None:
+            monkeypatch.setenv("RAG_HTTP_SEND_GROUND_TRUTH", env_value)
+
+        configs = get_all_combinations()
+
+        assert configs[0].rag_http_send_ground_truth is expected
+
     @patch.dict(os.environ, {
         "RAG_SYSTEM_ADAPTER": "http",
         "RAG_HTTP_ENDPOINT_URL": "",
