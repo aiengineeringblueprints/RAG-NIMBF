@@ -90,9 +90,10 @@ run. `current-best.yaml` holds the best known configuration (run7 grid
 winner: recursive 2048/64, top-k 10, hybrid alpha 0.5). It is replaced (new
 file) only when a candidate is accepted on dev **and** confirmed on holdout.
 **`current-best.yaml` is provisional**: it was selected on the same 500 dev
-questions (run7 grid) and has not been confirmed on holdout, so its dev scores
-are optimistic. Run it on holdout once before treating it as the best
-reference.
+questions (run7 grid), and its one holdout run did **not** confirm it: better
+retrieval, no gain in `answer_correctness`, latency guardrail breached (see
+[Reference runs](#reference-runs-69)). It stays as the second reference until
+a candidate is confirmed on holdout.
 
 Model versions: the reproducibility record of each run
 (`<run>/reproducibility/manifest.json`) stores the full resolved config, git
@@ -207,7 +208,7 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
   over questions (a question counts once, by the sign of its mean change;
   with one row per question this is McNemar's test).
 - **accept**: CI of the primary delta above 0 **and** gain ≥
-  `min_improvement` (0.02), **and** no guardrail breached.
+  `min_improvement` (0.03), **and** no guardrail breached.
 - **reject**: CI entirely below 0, or a guardrail breached — the
   improvement does not outweigh the trade-off.
 - **inconclusive**: anything else; keep the reference.
@@ -226,16 +227,22 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
 ([ADR-006](adr/006-regression-criteria-are-an-analysis-policy.md)); it is
 validated into `RegressionCriteria` and recorded in every report.
 
-- `min_improvement` 0.02 is derived from data: on run8 the 95% CI of a
-  `bert_score_f1` delta over the 500 dev rows (392 distinct questions) is
-  about ±0.04, so 0.02 is about half the detectable effect.
-- The guardrails are judgment calls: quality losses (faithfulness, `hit@5`)
-  of the same size as the minimum gain; abstention 0.10 ≈ 4 of 40
-  unanswerable rows; false refusals 0.02 ≈ 9 of 444 answerable rows;
+- `min_improvement` 0.03 comes from the measured run-to-run noise: two
+  identical baseline runs on dev differed by +0.0204 in `answer_correctness`
+  (95% CI 0.0010..0.0391), so the former 0.02 accepted noise as a gain. The CI
+  only resamples questions, not repeated runs, so it does not protect against
+  this. One repeat pair is a weak estimate: treat 0.03 as a lower bound.
+- The same threshold applies to the `bert_score_f1` fallback, whose repeat
+  difference was only +0.0018; screening verdicts are therefore stricter than
+  its noise requires.
+- The guardrails are judgment calls, unchanged because the repeat differences
+  stayed well below them (faithfulness -0.012, `hit@5` +0.002, abstention 0,
+  false refusals +0.005, `total_seconds` +3 %): quality losses (faithfulness,
+  `hit@5`) of the size of the minimum gain; abstention 0.10 is about 4 of 40
+  unanswerable rows; false refusals 0.02 about 9 of 444 answerable rows;
   latency/cost +25 % as an operational budget.
-- Recalibrate after the baseline has been run twice: the run-to-run
-  difference of identical configs is the noise floor no threshold should
-  sit below.
+- Noise was not measured on holdout. With 200 rows (16 unambiguous
+  unanswerable) it is likely larger than on dev.
 
 ## Radar proposals
 
@@ -475,6 +482,68 @@ best before comparing new candidates.
   answerable rows (sign test p < 0.001) → **reject**, consistent with the
   run8 analysis. run8 is a matrix run, so `config_check` is `unverified`.
 
+## Reference runs (#69)
+
+2026-12-22/23 on the DGX Spark. All five runs: framework `d9c1e1f4`, Blueprint
+`8409d633` (`feat/hybrid-retrieval`), generator `qwen3.8-27b`, judge
+`deepseek-v4-flash`, `nomic-embed-text:latest` = `0a109f422b47`. Both question
+set splits passed `verify`; every comparison reports `config_check: ok`.
+
+Run directories (on the Spark, not committed), under `results/Enterprise-RAG/`:
+
+| Run directory | Manifest | Split |
+|---|---|---|
+| `regression-v1-baseline-r1` | `baseline.yaml` | dev |
+| `regression-v1-current-best-r1` | `current-best.yaml` | dev |
+| `regression-v1-baseline-r2` | `baseline.yaml` (noise repeat) | dev |
+| `regression-v1-baseline-holdout-r1` | `baseline-holdout.yaml` | holdout |
+| `regression-v1-current-best-holdout-r1` | `current-best-holdout.yaml` | holdout |
+
+Reports (`report.md`, `comparison.json`) are in
+`results/Enterprise-RAG/regression-v1-compare/<name>-min003/` (current
+criteria); the directories without the suffix hold the same comparisons under
+the former `min_improvement` 0.02.
+
+Current best against baseline (paired means; delta with 95% CI):
+
+| Metric | Dev baseline | Dev current best | Dev delta | Holdout baseline | Holdout current best | Holdout delta |
+|---|---|---|---|---|---|---|
+| `answer_correctness` | 0.538 | 0.559 | +0.021 (0.001..0.041) | 0.556 | 0.556 | +0.000 (-0.036..0.037) |
+| `bert_score_f1` | 0.656 | 0.667 | +0.011 (-0.025..0.046) | 0.601 | 0.688 | +0.087 (0.023..0.155) |
+| `faithfulness` | 0.862 | 0.858 | -0.004 (-0.029..0.019) | 0.851 | 0.874 | +0.023 (-0.018..0.066) |
+| `hit@1` | 0.446 | 0.515 | +0.070 | 0.505 | 0.576 | +0.071 |
+| `hit@5` | 0.791 | 0.896 | +0.104 | 0.880 | 0.902 | +0.022 |
+| `hit@10` | 0.874 | 0.954 | +0.080 | 0.929 | 0.973 | +0.043 |
+| `ndcg@10` | 0.665 | 0.744 | +0.078 | 0.727 | 0.780 | +0.053 |
+| `relevant_sentence_recall` | 0.547 | 0.712 | +0.165 | 0.562 | 0.768 | +0.206 |
+| `false_refusal` | 0.286 | 0.250 | -0.036 | 0.339 | 0.267 | -0.072 |
+| `abstained` | 0.875 | 0.925 | +0.050 | 0.938 | 0.938 | 0.000 |
+| `total_seconds` | 1.42 | 2.50 | +76 % | 1.41 | 2.03 | +44 % |
+| `total_tokens` | 3391 | 5534 | +63 % | 3541 | 5685 | +61 % |
+
+Verdicts (the two current-best verdicts are the same under `min_improvement`
+0.02 and 0.03):
+
+| Comparison | Verdict | Reason |
+|---|---|---|
+| current best vs baseline, dev | **reject** | `total_seconds` guardrail |
+| current best vs baseline, holdout | **reject** | `total_seconds` guardrail |
+| baseline repeat vs baseline, dev | accept at 0.02, **inconclusive** at 0.03 | run-to-run noise |
+
+Reading:
+
+- The retrieval gains hold on holdout; the `answer_correctness` gain of dev
+  does not, and on dev it was as large as the run-to-run noise.
+- `bert_score_f1` improves clearly on holdout but not on dev. It is not the
+  primary metric when RAGAS is scored.
+- The latency increase differs between the splits (+76 % vs +44 %); the cause
+  was not investigated. Both exceed the guardrail.
+- The RAGAS judge sometimes returns invalid JSON, so `answer_correctness` is
+  paired on 475 of 500 dev rows and 190 of 200 holdout rows.
+- `estimated_cost_usd` was not scored (no pricing configured), so that
+  guardrail was skipped.
+- Holdout has now been used for `current-best.yaml`.
+
 ## Proposed follow-up candidates
 
 From runs 5–9 (see [Enterprise RAG Blueprint Results](enterprise-rag-blueprint-results.md)):
@@ -482,6 +551,6 @@ hybrid retrieval vs similarity (`candidate-hybrid.yaml`), query refinement
 off, larger chunks (2048/64), top-k 10 vs 12, a reranker, and a different
 refusal prompt (false refusal rate ~19 % on answerable questions).
 
-Tracked: reference runs and holdout confirmation (#69), the hybrid
-candidate (#70), token usage for the cost dimension (#71). Further
+Tracked: the hybrid candidate (#70), token usage for the cost dimension
+(#71); reference runs and the holdout run are done (#69). Further
 candidates get their own issue when picked up.
