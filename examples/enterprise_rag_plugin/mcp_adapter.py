@@ -139,6 +139,8 @@ _HANDLE_LLM_MODULE = "handle_llms"
 def install_legacy_usage_patch() -> _LegacyUsageWindow | None:
     """Make the Blueprint count every legacy-path LLM call it makes.
 
+    The same patch applies a configured ``reasoning_effort`` to each model.
+
     Monkeypatches the Blueprint's ``load_llm_model`` (the single chokepoint
     used by the answer chain, query refinement and guardrails) to return
     token-counting wrappers. In-process only; requires this Blueprint
