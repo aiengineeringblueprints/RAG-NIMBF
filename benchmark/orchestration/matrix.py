@@ -421,7 +421,6 @@ def _coerce_field_value(key: str, value: Any) -> Any:
         "enterprise_rag_mcp_apply_settings",
         "enterprise_rag_mcp_query_refinement",
         "enterprise_rag_mcp_guardrails",
-        "enterprise_rag_mcp_llm_reasoning_effort",
         "enterprise_rag_mcp_decline_judge",
     }:
         return _to_bool(value)

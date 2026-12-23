@@ -1486,6 +1486,7 @@ class TestEnterpriseRagMcpConfig:
                 "enterprise_rag_mcp_query_refinement": "false",
                 "enterprise_rag_mcp_guardrails": "false",
                 "enterprise_rag_mcp_decline_judge": "true",
+                "enterprise_rag_mcp_llm_reasoning_effort": "none",
             },
             matrix={
                 "enterprise_rag_mcp_enabled": [False, True],
@@ -1506,6 +1507,7 @@ class TestEnterpriseRagMcpConfig:
         assert configs[0].enterprise_rag_mcp_query_refinement is False
         assert configs[0].enterprise_rag_mcp_guardrails is False
         assert configs[0].enterprise_rag_mcp_decline_judge is True
+        assert configs[0].enterprise_rag_mcp_llm_reasoning_effort == "none"
         assert len({c.name for c in configs}) == 4
 
 
