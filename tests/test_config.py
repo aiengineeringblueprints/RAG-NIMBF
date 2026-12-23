@@ -1336,6 +1336,7 @@ class TestEnterpriseRagMcpConfig:
         assert cfg.enterprise_rag_mcp_query_refinement is True
         assert cfg.enterprise_rag_mcp_guardrails is True
         assert cfg.enterprise_rag_mcp_llm_api_key_env is None
+        assert cfg.enterprise_rag_mcp_llm_reasoning_effort is None
 
     @pytest.mark.parametrize(
         "overrides, message",
@@ -1377,6 +1378,14 @@ class TestEnterpriseRagMcpConfig:
         on = _make_config(rag_system_adapter="enterprise_rag_mcp")
         off = _make_config(rag_system_adapter="enterprise_rag_mcp", **{field: False})
         assert on.name != off.name
+
+    def test_reasoning_effort_gets_a_distinct_run_name(self):
+        default = _make_config(rag_system_adapter="enterprise_rag_mcp")
+        off = _make_config(
+            rag_system_adapter="enterprise_rag_mcp",
+            enterprise_rag_mcp_llm_reasoning_effort="none",
+        )
+        assert default.name != off.name
 
     def test_http_transport_requires_endpoint(self):
         cfg = _make_config(
@@ -1441,6 +1450,7 @@ class TestEnterpriseRagMcpConfig:
         "ENTERPRISE_RAG_MCP_QUERY_REFINEMENT": "false",
         "ENTERPRISE_RAG_MCP_GUARDRAILS": "false",
         "ENTERPRISE_RAG_MCP_LLM_API_KEY_ENV": "ANTHROPIC_API_KEY",
+        "ENTERPRISE_RAG_MCP_LLM_REASONING_EFFORT": "none",
     }, clear=False)
     def test_env_fallback(self):
         cfg = get_all_combinations()[0]
@@ -1460,6 +1470,7 @@ class TestEnterpriseRagMcpConfig:
         assert cfg.enterprise_rag_mcp_query_refinement is False
         assert cfg.enterprise_rag_mcp_guardrails is False
         assert cfg.enterprise_rag_mcp_llm_api_key_env == "ANTHROPIC_API_KEY"
+        assert cfg.enterprise_rag_mcp_llm_reasoning_effort == "none"
 
     def test_manifest_settings_and_matrix(self):
         from benchmark.orchestration.matrix import ExperimentSpec, build_configs_from_spec

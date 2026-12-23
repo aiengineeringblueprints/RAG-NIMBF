@@ -44,6 +44,7 @@ def _config(**overrides):
         enterprise_rag_mcp_query_refinement=True,
         enterprise_rag_mcp_guardrails=True,
         enterprise_rag_mcp_llm_api_key_env=None,
+        enterprise_rag_mcp_llm_reasoning_effort=None,
         enterprise_rag_mcp_decline_judge=False,
         embedding_model="nomic-embed-text:latest",
         # Real configs keep the provider prefix in llm_provider only.
@@ -759,6 +760,64 @@ def test_missing_named_llm_key_fails_before_the_run(monkeypatch):
     )
 
     with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+        adapter.prepare(adapter.config, data=[])
+
+
+def test_reasoning_effort_reaches_every_model_the_blueprint_loads(monkeypatch):
+    import sys
+    import types
+
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class EffortEchoModel(BaseChatModel):
+        reasoning_effort: str | None = None
+
+        @property
+        def _llm_type(self) -> str:
+            return "effort-echo"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            message = AIMessage(content=str(self.reasoning_effort))
+            return ChatResult(generations=[ChatGeneration(message=message)])
+
+    module = types.ModuleType("handle_llms_effort")
+    module.load_llm_model = lambda source="openai": EffortEchoModel()
+    monkeypatch.setitem(sys.modules, "handle_llms_effort", module)
+    monkeypatch.setattr(mcp_adapter, "_HANDLE_LLM_MODULE", "handle_llms_effort")
+    mcp_adapter.install_legacy_usage_patch()
+
+    def effort_seen(**overrides):
+        config = _config(enterprise_rag_mcp_enabled=False, **overrides)
+        with mcp_adapter._scoped_env(mcp_adapter.blueprint_settings_env(config)):
+            return module.load_llm_model().invoke("hi").content
+
+    assert effort_seen(enterprise_rag_mcp_llm_reasoning_effort="none") == "none"
+    # Unset leaves the Blueprint's model as it is.
+    assert effort_seen() == "None"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"enterprise_rag_mcp_apply_settings": False},
+        {"enterprise_rag_mcp_enabled": True},
+        {"enterprise_rag_mcp_transport": "http"},
+    ],
+)
+def test_reasoning_effort_that_cannot_be_applied_fails_before_the_run(overrides):
+    values = {
+        "enterprise_rag_mcp_apply_settings": True,
+        "enterprise_rag_mcp_enabled": False,
+        "enterprise_rag_mcp_llm_reasoning_effort": "none",
+        **overrides,
+    }
+    adapter = EnterpriseRagMcpAdapter(
+        _config(**values), transport=FakeTransport(), identity_secret=SECRET
+    )
+
+    with pytest.raises(ValueError, match="reasoning_effort"):
         adapter.prepare(adapter.config, data=[])
 
 

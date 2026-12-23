@@ -127,6 +127,11 @@ class _LegacyUsageWindow:
         )
 
 
+# Carries the configured reasoning_effort into the load_llm_model patch for
+# the duration of one request.
+_REASONING_EFFORT_ENV = "BENCHMARK_BLUEPRINT_REASONING_EFFORT"
+
+
 # Blueprint module holding load_llm_model (constant only for testability).
 _HANDLE_LLM_MODULE = "handle_llms"
 
@@ -153,7 +158,11 @@ def install_legacy_usage_patch() -> _LegacyUsageWindow | None:
     original = handle_llms.load_llm_model
 
     def _counting_load_llm_model(*args: Any, **kwargs: Any) -> Any:
-        return window.wrap(original(*args, **kwargs))
+        model = original(*args, **kwargs)
+        effort = os.environ.get(_REASONING_EFFORT_ENV)
+        if effort:
+            model = model.model_copy(update={"reasoning_effort": effort})
+        return window.wrap(model)
 
     handle_llms.load_llm_model = _counting_load_llm_model
     handle_llms._rag_benchmark_usage_window = window
@@ -209,7 +218,9 @@ def blueprint_settings_env(config: Any) -> dict[str, str]:
         llm_url = config.llm_base_url()
         # The OpenAI client needs some key, even for endpoints without auth.
         llm_key = llm_key or "EMPTY"
+    effort = config.enterprise_rag_mcp_llm_reasoning_effort
     return {
+        **({_REASONING_EFFORT_ENV: effort} if effort else {}),
         "LLM_SOURCE_ANSWER": "openai",
         "MODEL_NAME": llm_name,
         "OPENAI_BASE_URL": llm_url,
@@ -558,6 +569,16 @@ class EnterpriseRagMcpAdapter:
             raise ValueError(
                 "MCP_IDENTITY_SECRET must be set (at least 32 characters) and "
                 "match the Blueprint's secret"
+            )
+        if config.enterprise_rag_mcp_llm_reasoning_effort and (
+            config.enterprise_rag_mcp_transport != "inprocess"
+            or config.enterprise_rag_mcp_enabled
+            or not config.enterprise_rag_mcp_apply_settings
+        ):
+            raise ValueError(
+                "enterprise_rag_mcp_llm_reasoning_effort needs the in-process "
+                "transport, enterprise_rag_mcp_enabled: false and "
+                "enterprise_rag_mcp_apply_settings: true"
             )
         if config.enterprise_rag_mcp_apply_settings:
             blueprint_settings_env(config)  # fail before indexing, not per sample
