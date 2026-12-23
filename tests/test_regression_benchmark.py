@@ -395,6 +395,17 @@ def test_criteria_only_name_metrics_the_comparison_produces():
     assert set(criteria["guardrails"]) <= known
 
 
+def test_committed_criteria_do_not_accept_the_measured_run_to_run_noise():
+    """Issue #69: two identical baseline runs differed by 0.0204 in answer_correctness."""
+    criteria = yaml.safe_load((REGRESSION_DIR / "criteria.yaml").read_text())
+    first = [_result(f"q{i}", ragas_scores={"answer_correctness": 0.5359}) for i in range(20)]
+    repeat = [_result(f"q{i}", ragas_scores={"answer_correctness": 0.5563}) for i in range(20)]
+
+    verdict = compare_runs(first, repeat, criteria=criteria)["verdict"]
+
+    assert verdict["decision"] == "inconclusive"
+
+
 # --------------------------------------------------------------------------
 # Review fixes
 # --------------------------------------------------------------------------

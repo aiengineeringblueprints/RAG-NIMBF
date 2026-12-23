@@ -1,6 +1,7 @@
 # Blueprint regression benchmark (issue #64): CURRENT BEST configuration
 # (run7 grid winner: recursive 2048/64, top-k 10, hybrid alpha 0.5,
-# query refinement on). Candidates are compared against both this and
+# query refinement on). PROVISIONAL: its holdout run did not confirm it (#69,
+# see the guide). Candidates are compared against both this and
 # baseline.yaml. Replace it (new file, e.g. current-best-v2.yaml, and update
 # the guide) only when a candidate is accepted on dev AND confirmed on holdout.
 # Guide: doc/blueprint-regression-benchmark.md

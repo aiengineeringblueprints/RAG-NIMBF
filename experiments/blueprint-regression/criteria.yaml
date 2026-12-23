@@ -17,20 +17,22 @@
 # loaded into benchmark.regression.criteria.RegressionCriteria, which rejects
 # unknown keys.
 #
-# Why these numbers (guide, "Threshold rationale"). Only min_improvement is
-# derived from data; the guardrails are explicit judgment calls, to be
-# recalibrated once the baseline has been run twice (run-to-run noise):
-# - min_improvement 0.02: on run8 the 95% CI of a bert_score_f1 delta on the
-#   500 dev rows (392 distinct questions) is about +/-0.04, so 0.02 is about
-#   half the detectable effect; smaller gains are not worth a change.
-# - faithfulness / hit@5 0.03: same order as min_improvement; a candidate may
-#   not buy its gain with a loss of similar size elsewhere.
+# Why these numbers (guide, "Threshold rationale"). min_improvement comes from
+# the measured run-to-run noise; the guardrails are explicit judgment calls
+# that the same measurement left unchanged (#69: baseline run twice on dev):
+# - min_improvement 0.03: two identical baseline runs differed by 0.0204 in
+#   answer_correctness (95% CI 0.0010..0.0391), which the old 0.02 accepted as
+#   a gain. One repeat pair only, so treat it as a lower bound on the noise.
+# - faithfulness / hit@5 0.03: a candidate may not buy its gain with a loss of
+#   similar size elsewhere (noise: faithfulness -0.012, hit@5 +0.002).
 # - abstained 0.10: only 40 unambiguous unanswerable dev rows; 0.10 = ~4 rows.
 # - false_refusal 0.02: false refusals are the known Blueprint weakness
-#   (~19% on answerable questions); at most ~9 more of 444 answerable rows.
-# - total_seconds / cost 25%: operational budget, not a statistical bound.
+#   (29% of answerable dev questions in the baseline; noise +0.005); at most
+#   ~9 more of 444 answerable rows.
+# - total_seconds / cost 25%: operational budget, not a statistical bound
+#   (noise: total_seconds +3%).
 primary: [answer_correctness, bert_score_f1]
-min_improvement: 0.02
+min_improvement: 0.03
 guardrails:
   faithfulness: {max_worsening: 0.03}
   hit@5: {max_worsening: 0.03}
