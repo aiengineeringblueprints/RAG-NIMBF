@@ -38,7 +38,7 @@ the baseline and the current best.
 
 - The gain in `answer_correctness` clears `min_improvement` against the
   baseline; the `abstained` guardrail rejects it. It still rejects with the
-  latency and cost guardrails removed (`tmp/criteria-quality-only.yaml`, output
+  latency and cost guardrails removed (criteria and output
   in `regression-quality-only/`, not an official policy).
 - qwen4 answers where the baseline says the context has nothing on the topic,
   often from loosely related documents. A few of these answers are hedged and
