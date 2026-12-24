@@ -121,6 +121,7 @@ Details and full metric reference: [mcp-benchmarking.md](mcp-benchmarking.md).
 | `ENTERPRISE_RAG_MCP_APPLY_SETTINGS` | Run the Blueprint with the config's LLM, embedding model, top-k and temperature (in-process only); defaults to `true`. |
 | `ENTERPRISE_RAG_MCP_LLM_API_KEY_ENV` | Name of the env var holding the Blueprint LLM's API key (e.g. `ANTHROPIC_API_KEY`); unset uses the generator LLM key. |
 | `ENTERPRISE_RAG_MCP_QUERY_REFINEMENT` | Blueprint query refinement with applied settings; defaults to `true`. |
+| `ENTERPRISE_RAG_MCP_LLM_REASONING_EFFORT` | `reasoning_effort` sent with the Blueprint's LLM calls (e.g. `none` turns thinking off on Ollama); unset keeps the server default. In-process, MCP off, applied settings only. |
 | `ENTERPRISE_RAG_MCP_GUARDRAILS` | Blueprint input guardrails with applied settings; defaults to `true`. |
 | `MCP_IDENTITY_SECRET` | Blueprint identity signing secret (≥ 32 chars) for `enterprise_rag_mcp`; must match the Blueprint. |
 

@@ -308,6 +308,10 @@ class BenchmarkConfig:
     # Optional name of the env var holding the Blueprint LLM's API key
     # (instead of LLM_OPENAI_COMPAT_API_KEY / OPENAI_COMPAT_API_KEY).
     enterprise_rag_mcp_llm_api_key_env: str | None = None
+    # reasoning_effort sent with the Blueprint's LLM calls (e.g. "none" turns
+    # thinking off on Ollama's /v1 API); unset keeps the server default.
+    # In-process legacy path (MCP off) with apply_settings only.
+    enterprise_rag_mcp_llm_reasoning_effort: str | None = None
     # Managed external RAG lifecycle. These fields are provider-neutral; a
     # concrete adapter maps them to its API/SDK names and must reject settings
     # it cannot honor instead of silently ignoring benchmark dimensions.
@@ -470,6 +474,11 @@ class BenchmarkConfig:
                     "query_refinement": self.enterprise_rag_mcp_query_refinement,
                     "guardrails": self.enterprise_rag_mcp_guardrails,
                 }
+                # Only when set, so existing run names stay resumable.
+                if self.enterprise_rag_mcp_llm_reasoning_effort:
+                    managed_dimensions["llm_reasoning_effort"] = (
+                        self.enterprise_rag_mcp_llm_reasoning_effort
+                    )
             canonical = json.dumps(
                 managed_dimensions,
                 sort_keys=True,
@@ -1311,6 +1320,9 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
     enterprise_rag_mcp_llm_api_key_env = (
         os.getenv("ENTERPRISE_RAG_MCP_LLM_API_KEY_ENV", "").strip() or None
     )
+    enterprise_rag_mcp_llm_reasoning_effort = (
+        os.getenv("ENTERPRISE_RAG_MCP_LLM_REASONING_EFFORT", "").strip() or None
+    )
 
     rag_managed_base_url = os.getenv("RAG_MANAGED_BASE_URL") or None
     rag_managed_api_key_env = (
@@ -1585,6 +1597,9 @@ def get_env_combinations(load_env: bool = True) -> list[BenchmarkConfig]:
                     enterprise_rag_mcp_query_refinement=enterprise_rag_mcp_query_refinement,
                     enterprise_rag_mcp_guardrails=enterprise_rag_mcp_guardrails,
                     enterprise_rag_mcp_llm_api_key_env=enterprise_rag_mcp_llm_api_key_env,
+                    enterprise_rag_mcp_llm_reasoning_effort=(
+                        enterprise_rag_mcp_llm_reasoning_effort
+                    ),
                     rag_managed_base_url=rag_managed_base_url,
                     rag_managed_api_key_env=rag_managed_api_key_env,
                     rag_managed_request_timeout_seconds=rag_managed_request_timeout_seconds,

@@ -12,6 +12,7 @@ trade-off criteria.
 | Immutable reference baseline | `experiments/blueprint-regression/baseline.yaml` |
 | Current best configuration | `experiments/blueprint-regression/current-best.yaml` |
 | Example candidate (similarity → hybrid) | `experiments/blueprint-regression/candidate-hybrid.yaml` |
+| Generator candidate (`qwen3.8-27b` → `qwen4:35b-a3b` on Ollama, thinking off) | `experiments/blueprint-regression/candidate-qwen4.yaml` |
 | Smoke test | `experiments/blueprint-regression/smoke.yaml` |
 | Improvement / trade-off criteria | `experiments/blueprint-regression/criteria.yaml` |
 | Freeze, verify, compare | `python -m benchmark.regression` (package `benchmark/regression/`) |

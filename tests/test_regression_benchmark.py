@@ -384,6 +384,16 @@ def test_candidate_manifest_changes_one_component_of_the_baseline():
     assert changed == {"retrieval_strategy", "retrieval_hybrid_alpha"}
 
 
+def test_qwen4_candidate_manifest_changes_only_the_generator():
+    baseline, candidate = _flat(_manifest("baseline.yaml")), _flat(_manifest("candidate-qwen4.yaml"))
+
+    changed = {key for key in baseline.keys() | candidate.keys() if baseline.get(key) != candidate.get(key)}
+
+    # Thinking off is part of the generator: the baseline model runs without it.
+    assert changed == {"llm_models", "enterprise_rag_mcp_llm_reasoning_effort"}
+    assert candidate["enterprise_rag_mcp_llm_reasoning_effort"] == "none"
+
+
 def test_criteria_only_name_metrics_the_comparison_produces():
     criteria = yaml.safe_load((REGRESSION_DIR / "criteria.yaml").read_text())
     full = _result("q", answer="x", ragas_scores={"answer_correctness": 1.0, "faithfulness": 1.0},
