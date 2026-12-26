@@ -57,3 +57,4 @@ done
 
 RAGAS rescore with the pinned critic is pending (deliberately deferred):
 `python -m benchmark.reporting.ragas_rescore <run-dir> --manifest <manifest>`.
+Done on 2026-12-26, see `2026-12-26-sweep-rescore-results.md`.

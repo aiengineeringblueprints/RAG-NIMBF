@@ -223,7 +223,12 @@ about ±0.005 in hit@k. Query refinement **off** was the largest gain
 2048-character chunks beat 1024; alpha 0.3 was slightly better and 0.7 worse
 than 0.5; Qwen3-Embedding-4B was better than nomic but took 67 instead of
 29 minutes per config; top-k 15 raised `relevant_sentence_recall` but not
-BERTScore / ROUGE. Answer correctness still needs the rescore.
+BERTScore / ROUGE.
+
+Critic rescore of both rounds (2026-12-26,
+`changes/2026-12-26-sweep-rescore-results.md`): no setting raised
+`answer_correctness` clearly beyond noise; turning refinement off gave +0.021
+(95 % CI includes zero) and lowered `faithfulness` by 0.038.
 
 ### Round 2 (`experiments/sweep-norag-r2/`)
 
