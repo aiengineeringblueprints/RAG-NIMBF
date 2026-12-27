@@ -47,6 +47,26 @@
         "breached_guardrails": {"type": "array", "items": {"type": "string"}},
         "skipped_guardrails": {"type": "array", "items": {"type": "string"}},
         "ragas": {"enum": ["pending", "confirmed", "vetoed"]},
+        "ragas_coverage": {
+          "description": "Per RAGAS metric: judgeable samples, how many are scored in both runs and how many are left out. Absent in records written before issue #158.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "judgeable", "scored", "left_out", "empty", "scored_baseline", "scored_candidate", "used"
+            ],
+            "properties": {
+              "judgeable": {"type": "integer"},
+              "scored": {"type": "integer"},
+              "left_out": {"type": "integer"},
+              "empty": {"type": "integer"},
+              "scored_baseline": {"type": "integer"},
+              "scored_candidate": {"type": "integer"},
+              "used": {"type": "boolean"}
+            }
+          }
+        },
         "reasons": {"type": "array", "items": {"type": "string"}},
         "compute_cost": {
           "type": "object",

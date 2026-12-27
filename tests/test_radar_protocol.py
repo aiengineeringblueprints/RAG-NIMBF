@@ -55,9 +55,9 @@ from test_regression_benchmark import (
     _write_samples,
 )
 
-from benchmark.regression import main
+from benchmark.regression import compare_runs, main, merge_rescore
 
-N = 12
+N = 40  # 38 of 40 is exactly the 95 % coverage threshold
 
 
 def _bert_run(bert: float) -> list[dict]:
@@ -152,7 +152,7 @@ def _compare_exit(tmp_path, baseline, candidate):
                  "--out", str(tmp_path / "report")])
 
 
-def test_compare_ignores_a_sidecar_whose_judge_failed_on_some_samples(tmp_path, capsys):
+def test_compare_ignores_only_the_metric_the_judge_failed_on(tmp_path, capsys):
     base_results, cand_results = _bert_run(0.5), _bert_run(0.7)
     baseline = _write_rescored_run(tmp_path / "base", base_results,
                                    {"answer_correctness": 0.9, "faithfulness": 0.9})
@@ -163,9 +163,18 @@ def test_compare_ignores_a_sidecar_whose_judge_failed_on_some_samples(tmp_path, 
 
     report = _compare(tmp_path, baseline, candidate)
 
-    assert report["comparisons"]["baseline"]["verdict"]["primary"] == "bert_score_f1"
-    assert report["ragas_rescore"]["candidate"]["status"] == "partial"
-    assert "rescore sidecar ignored" in capsys.readouterr().err
+    comparison = report["comparisons"]["baseline"]
+    assert comparison["verdict"]["primary"] == "bert_score_f1"
+    assert "answer_correctness" not in comparison["metrics"]
+    assert comparison["metrics"]["faithfulness"]["n"] == N
+    assert report["ragas_rescore"]["candidate"]["status"] == "merged"
+    assert report["ragas_rescore"]["candidate"]["metrics"] == {
+        "answer_correctness": {"judgeable": N, "scored": 1, "merged": False},
+        "faithfulness": {"judgeable": N, "scored": N, "merged": True},
+    }
+    # The one stray score must not show up as the run's mean either.
+    assert "answer_correctness" not in report["summaries"]["candidate"]["dimensions"]["correctness"]["metrics"]
+    assert "answer_correctness ignored" in capsys.readouterr().err
 
 
 def test_compare_refuses_runs_rescored_by_different_judges(tmp_path, capsys):
@@ -240,6 +249,201 @@ def test_compare_refuses_a_rescore_sidecar_with_other_reference_answers(tmp_path
 
     with pytest.raises(ValueError, match="does not match"):
         _compare(tmp_path, baseline, candidate)
+
+
+# --------------------------------------------------------------------------
+# Coverage threshold: 95 % of the judgeable samples scored in both runs (#158)
+# --------------------------------------------------------------------------
+
+GOOD = {"answer_correctness": 0.7, "faithfulness": 0.9}
+BASE = {"answer_correctness": 0.5, "faithfulness": 0.9}
+
+
+def _rows_missing(results, scores, metric, indexes):
+    rows = _sidecar_rows(results, scores)
+    for i in indexes:
+        rows[i]["scores"] = {**scores, metric: None}
+    return rows
+
+
+def _compare_with_gaps(tmp_path, metric, base_missing, cand_missing, *, base=BASE, cand=GOOD):
+    base_results, cand_results = _bert_run(0.8), _bert_run(0.8)
+    baseline = _write_rescored_run(
+        tmp_path / "base", base_results, rows=_rows_missing(base_results, base, metric, base_missing))
+    candidate = _write_rescored_run(
+        tmp_path / "cand", cand_results, rows=_rows_missing(cand_results, cand, metric, cand_missing))
+    return _compare(tmp_path, baseline, candidate)
+
+
+def test_metric_at_the_coverage_threshold_is_compared_on_the_shared_samples(tmp_path):
+    report = _compare_with_gaps(tmp_path, "answer_correctness", [3], [7])
+
+    comparison = report["comparisons"]["baseline"]
+    assert comparison["verdict"]["primary"] == "answer_correctness"
+    assert comparison["verdict"]["decision"] == "accept"
+    assert comparison["metrics"]["answer_correctness"]["n"] == N - 2
+    assert comparison["ragas_coverage"]["answer_correctness"] == {
+        "judgeable": N, "scored": N - 2, "left_out": 2, "empty": 0,
+        "scored_baseline": N - 1, "scored_candidate": N - 1, "used": True,
+    }
+    markdown = (tmp_path / "report" / "report.md").read_text()
+    assert "`answer_correctness`: 38 of 40 judgeable samples scored in both runs, 2 left out" in markdown
+
+
+def test_coverage_is_paired_not_per_run(tmp_path):
+    """Each run alone reaches 95 %, the shared samples do not."""
+    report = _compare_with_gaps(tmp_path, "answer_correctness", [3, 4], [7])
+
+    assert {r["status"] for r in report["ragas_rescore"].values()} == {"merged"}
+    comparison = report["comparisons"]["baseline"]
+    assert "answer_correctness" not in comparison["metrics"]
+    assert comparison["ragas_coverage"]["answer_correctness"]["scored"] == N - 3
+    assert comparison["ragas_coverage"]["answer_correctness"]["used"] is False
+    verdict = comparison["verdict"]
+    assert verdict["primary"] == "bert_score_f1"
+    assert verdict["primary_fallback"] is True
+    assert any("37 of 40" in r and "95 %" in r for r in verdict["reasons"])
+
+
+def test_faithfulness_gap_does_not_discard_answer_correctness(tmp_path):
+    report = _compare_with_gaps(tmp_path, "faithfulness", [], range(5))
+
+    comparison = report["comparisons"]["baseline"]
+    assert comparison["verdict"]["primary"] == "answer_correctness"
+    assert comparison["verdict"]["primary_fallback"] is False
+    assert comparison["verdict"]["skipped_guardrails"] == ["faithfulness"]
+    # Below the threshold in one run: the report still states the true gap.
+    assert comparison["ragas_coverage"]["faithfulness"]["left_out"] == 5
+    markdown = (tmp_path / "report" / "report.md").read_text()
+    guardrail = next(line for line in markdown.splitlines() if "guardrail `faithfulness` skipped" in line)
+    assert "35 of 40" in guardrail
+
+
+def test_metric_a_sidecar_was_not_merged_for_is_not_used_even_if_the_pairs_are_covered(tmp_path):
+    """The baseline's empty answers hide candidate gaps from the paired count."""
+    base_results, cand_results = _bert_run(0.8), _bert_run(0.8)
+    base_rows = _sidecar_rows(base_results, BASE)
+    for i in range(3):
+        base_results[i]["answer"] = ""
+        base_rows[i].update(category="empty", scores=None)
+    baseline = _write_rescored_run(tmp_path / "base", base_results, rows=base_rows)
+    candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=_rows_missing(
+        cand_results, GOOD, "answer_correctness", range(3)))
+
+    comparison = _compare(tmp_path, baseline, candidate)["comparisons"]["baseline"]
+
+    coverage = comparison["ragas_coverage"]["answer_correctness"]
+    assert (coverage["scored"], coverage["judgeable"], coverage["used"]) == (N - 3, N - 3, False)
+    assert any("rescore of one run covers less than 95 %" in r for r in comparison["verdict"]["reasons"])
+
+
+def test_rows_without_rebuildable_context_count_as_missing(tmp_path):
+    base_results, cand_results = _bert_run(0.5), _bert_run(0.7)
+    rows = _sidecar_rows(cand_results, GOOD)
+    for row in rows[:3]:
+        row.update(category="no_context", scores=None)
+    baseline = _write_rescored_run(tmp_path / "base", base_results, BASE)
+    candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=rows)
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    assert report["ragas_rescore"]["candidate"]["status"] == "partial"
+    assert "3 without rebuildable context" in report["ragas_rescore"]["candidate"]["reason"]
+    coverage = report["comparisons"]["baseline"]["ragas_coverage"]["answer_correctness"]
+    assert (coverage["judgeable"], coverage["left_out"], coverage["used"]) == (N, 3, False)
+
+
+def test_empty_answers_are_not_judgeable(tmp_path):
+    cand_results = _bert_run(0.8)
+    rows = _sidecar_rows(cand_results, GOOD)
+    for i in range(10):
+        cand_results[i]["answer"] = " "
+        rows[i].update(category="empty", scores=None)
+    baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.8), BASE)
+    candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=rows)
+
+    comparison = _compare(tmp_path, baseline, candidate)["comparisons"]["baseline"]
+
+    assert comparison["verdict"]["primary"] == "answer_correctness"
+    coverage = comparison["ragas_coverage"]["answer_correctness"]
+    assert (coverage["judgeable"], coverage["scored"], coverage["left_out"], coverage["empty"]) == (
+        N - 10, N - 10, 0, 10)
+
+
+def test_sidecar_in_one_run_only_names_the_run_without_scores(tmp_path):
+    baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.5))
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.7), GOOD)
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    verdict = report["comparisons"]["baseline"]["verdict"]
+    assert verdict["primary"] == "bert_score_f1"
+    assert any("not scored in both runs" in r and "baseline 0, candidate 40" in r for r in verdict["reasons"])
+    record = build_verdict_record(report, proposal_id="p", stage="screen")
+    assert record["ragas"] == "pending"
+
+
+def test_no_coverage_is_reported_when_neither_run_has_ragas_scores(tmp_path):
+    baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.5))
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.7))
+
+    assert _compare(tmp_path, baseline, candidate)["comparisons"]["baseline"]["ragas_coverage"] == {}
+
+
+def test_merged_metric_replaces_in_run_scores_on_every_row(tmp_path):
+    """In-run and rescore judge may differ, so one metric never holds both."""
+    results = [{**r, "ragas_scores": {"answer_correctness": 0.1, "faithfulness": 0.2}} for r in _bert_run(0.8)]
+    rows = _rows_missing(results, GOOD, "answer_correctness", [0])
+    for i in range(5):
+        rows[i]["scores"] = {**rows[i]["scores"], "faithfulness": None}
+    report_path = _write_rescored_run(tmp_path / "run", results, rows=rows)
+
+    merged, status = merge_rescore(report_path, results)
+
+    assert [r["ragas_scores"]["answer_correctness"] for r in merged] == [None] + [0.7] * (N - 1)
+    # Below the threshold the in-run scores stay, untouched by the sidecar.
+    assert {r["ragas_scores"]["faithfulness"] for r in merged} == {0.2}
+    assert status["metrics"]["faithfulness"]["merged"] is False
+    assert results[0]["ragas_scores"] == {"answer_correctness": 0.1, "faithfulness": 0.2}
+
+
+def test_sidecar_without_per_sample_rows_is_reported_as_such(tmp_path, capsys):
+    baseline = _write_rescored_run(tmp_path / "base", _bert_run(0.5), BASE)
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.7), GOOD)
+    path = tmp_path / "cand" / "ragas_rescore.json"
+    path.write_text(json.dumps({"configs": {"cfg": {"n_rescored": N, "n_total": N}}}))
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    assert report["ragas_rescore"]["candidate"]["status"] == "partial"
+    assert "no per-sample rows" in capsys.readouterr().err
+
+
+def test_judges_are_only_compared_on_metrics_both_runs_merged(tmp_path):
+    """A sidecar metric that is ignored cannot make the runs incomparable."""
+    base_results, cand_results = _bert_run(0.5), _bert_run(0.7)
+    baseline = _write_rescored_run(
+        tmp_path / "base", base_results, rows=_rows_missing(base_results, BASE, "faithfulness", range(5)))
+    candidate = _write_rescored_run(
+        tmp_path / "cand", cand_results, rows=_rows_missing(cand_results, GOOD, "answer_correctness", range(5)),
+        evaluator={**JUDGE, "eval_critic_llm": "openai:other-judge"})
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    assert report["config_check"]["status"] == "ok"
+    assert not {"answer_correctness", "faithfulness"} & set(report["comparisons"]["baseline"]["metrics"])
+
+
+def test_in_run_scores_are_held_to_the_same_threshold():
+    def run(value, missing):
+        return [{**r, "ragas_scores": {"answer_correctness": None if i in missing else value}}
+                for i, r in enumerate(_bert_run(0.8))]
+
+    accepted = compare_runs(run(0.5, {0}), run(0.7, {1}), criteria=CRITERIA)
+    dropped = compare_runs(run(0.5, {0}), run(0.7, {1, 2}), criteria=CRITERIA)
+
+    assert accepted["verdict"]["primary"] == "answer_correctness"
+    assert dropped["verdict"]["primary"] == "bert_score_f1"
 
 
 # --------------------------------------------------------------------------
@@ -364,3 +568,47 @@ def test_cli_verdict_records_a_comparison(tmp_path):
     assert record["manifests"] == {"candidate": "experiments/x.yaml"}
     assert record["compute_cost"]["gpu_hours"] == 0.5
     assert record["compute_cost"]["wall_hours"] == 1.25
+
+
+def test_verdict_record_carries_the_number_of_left_out_samples(tmp_path):
+    report = _compare_with_gaps(tmp_path, "answer_correctness", [3], [7])
+
+    record = build_verdict_record(report, proposal_id="p", stage="confirm")
+    record_verdict(record, tmp_path / "verdicts.json")
+
+    assert record["ragas"] == "confirmed"
+    assert record["ragas_coverage"]["answer_correctness"]["left_out"] == 2
+    assert record["ragas_coverage"]["faithfulness"]["left_out"] == 0
+
+
+def test_verdict_awaits_ragas_while_the_primary_metric_is_below_the_threshold(tmp_path):
+    report = _compare_with_gaps(tmp_path, "answer_correctness", [], range(5))
+
+    record = build_verdict_record(report, proposal_id="p", stage="screen")
+
+    assert "faithfulness" in report["comparisons"]["baseline"]["metrics"]
+    assert record["ragas"] == "pending"
+    assert record["provisional"] is True
+
+
+def test_covered_guardrail_vetoes_even_when_the_primary_is_below_the_threshold(tmp_path):
+    base_results, cand_results = _bert_run(0.5), _bert_run(0.7)
+    baseline = _write_rescored_run(tmp_path / "base", base_results, BASE)
+    candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=_rows_missing(
+        cand_results, {**GOOD, "faithfulness": 0.6}, "answer_correctness", range(5)))
+    report = _compare(tmp_path, baseline, candidate)
+
+    record = build_verdict_record(report, proposal_id="p", stage="screen")
+
+    assert record["verdict"] == "rejected"
+    assert record["ragas"] == "vetoed"
+
+
+def test_records_written_before_the_coverage_field_stay_valid(tmp_path):
+    old = _record(tmp_path, 0.5, 0.7)
+    del old["ragas_coverage"]
+
+    record_verdict(old, tmp_path / "verdicts.json")
+    document = record_verdict({**old, "stage": "confirm", "ragas_coverage": {}}, tmp_path / "verdicts.json")
+
+    assert len(document["verdicts"]) == 2

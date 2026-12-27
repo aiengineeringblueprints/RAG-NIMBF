@@ -6,7 +6,7 @@ import math
 import statistics
 from typing import Any, Mapping, Sequence
 
-from benchmark.answer_match import declines
+from benchmark.answer_match import classify_answer, declines
 from benchmark.regression.question_set import question_categories, sample_keys
 
 # Gold-label retrieval scores in ``custom_scores`` (benchmark.gold_retrieval_metrics
@@ -38,6 +38,12 @@ JUDGE_FREE_METRICS = (
 # run in the summary only, never compared per sample.
 RUN_SELECTED_RATES = ("false_miss_rate", "abstention_precision")
 
+# LLM-judged metrics in ``ragas_scores``. The judge can fail on single samples,
+# so they count only from this share of the judgeable samples on (#158); below
+# it the questions left out could decide the comparison.
+RAGAS_METRICS = frozenset({"answer_correctness", "faithfulness"})
+MIN_RAGAS_COVERAGE = 0.95
+
 # Per-sample metrics where a lower value is better; every other metric is
 # higher-is-better.
 LOWER_IS_BETTER = frozenset(
@@ -61,6 +67,16 @@ def _number(value: Any) -> float | None:
     if not isinstance(value, (int, float)) or math.isnan(value):
         return None
     return float(value)
+
+
+def is_judgeable(result: Mapping[str, Any]) -> bool:
+    """Whether a judge can score the sample's answer (it is not empty)."""
+    return classify_answer(result.get("answer")) != "empty"
+
+
+def covers(scored: int, judgeable: int) -> bool:
+    """Whether ``scored`` of ``judgeable`` samples reach the RAGAS threshold."""
+    return judgeable > 0 and scored / judgeable >= MIN_RAGAS_COVERAGE
 
 
 def sample_metrics(result: Mapping[str, Any], category: str = "unlabeled") -> dict[str, float | None]:

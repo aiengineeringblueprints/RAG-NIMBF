@@ -364,8 +364,8 @@ def _retry_missing(
 
     evaluator = _current_evaluator()
     if entry.get("evaluator") != evaluator:
-        return entry, [f"scored by judge {entry.get('evaluator')}, current judge is {evaluator}; "
-                       "not mixing judges"]
+        recorded = entry.get("evaluator")
+        return entry, [f"scored by judge {recorded}, current judge is {evaluator}; not mixing judges"]
     current_chunking = {"chunk_size": corpus.chunk_size, "chunk_overlap": corpus.chunk_overlap}
     if chunking != current_chunking:
         return entry, [f"scored with chunking {chunking}, current chunking is {current_chunking}"]

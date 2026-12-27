@@ -103,14 +103,18 @@ def _check_rescore_judges(config_check: dict, rescore: dict) -> dict:
 
     Rescored metrics come from ``scripts/rescore_ragas.py``, not from the
     recorded run config, so their judge is checked separately: different
-    judges invalidate the comparison, an unrecorded judge leaves it
-    unverified (no verdict record).
+    judges of the same metric invalidate the comparison, an unrecorded judge
+    leaves it unverified (no verdict record).
     """
     merged = {name: s.get("evaluator") for name, s in rescore.items() if s["status"] == "merged"}
     unrecorded = [f"{name}: rescore judge" for name, judge in merged.items() if not judge]
-    judges = {json.dumps(j, sort_keys=True) for j in merged.values() if j}
+    judges_by_metric: dict[str, set[str]] = {}
+    for name, judge in merged.items():
+        for metric, info in rescore[name]["metrics"].items():
+            if judge and info["merged"]:
+                judges_by_metric.setdefault(metric, set()).add(json.dumps(judge, sort_keys=True))
     check = {**config_check, "missing": [*config_check.get("missing", []), *unrecorded]}
-    if len(judges) > 1:
+    if any(len(judges) > 1 for judges in judges_by_metric.values()):
         print(f"RAGAS rescore judge differs between runs: {merged}", file=sys.stderr)
         check["mismatches"] = {**config_check.get("mismatches", {}), "rescore_evaluator": merged}
         check["status"] = "invalid"
@@ -150,6 +154,8 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         results[name], rescore[name] = merge_rescore(path, load_run_results(path))
         if rescore[name]["status"] == "partial":
             print(f"warning: {name}: RAGAS rescore sidecar ignored ({rescore[name]['reason']})", file=sys.stderr)
+        elif not all(info["merged"] for info in rescore[name]["metrics"].values()):
+            print(f"warning: {name}: RAGAS rescore sidecar used in part ({rescore[name]['reason']})", file=sys.stderr)
     config_check = _check_rescore_judges(config_check, rescore)
     if config_check["status"] == "invalid":
         print("runs were rescored differently; refusing to compare", file=sys.stderr)

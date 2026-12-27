@@ -4,11 +4,28 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from benchmark.regression.compare import gap_reason
+
 
 def _fmt(value: Any, digits: int = 4) -> str:
     if value is None:
         return "n/a"
     return str(value) if isinstance(value, int) else f"{value:.{digits}f}"
+
+
+def _coverage_lines(coverage: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    if not coverage:
+        return []
+    lines = ["RAGAS coverage:"]
+    for name, info in coverage.items():
+        line = (
+            f"- `{name}`: {info['scored']} of {info['judgeable']} judgeable samples scored in both runs, "
+            f"{info['left_out']} left out"
+        )
+        if info["empty"]:
+            line += f"; {info['empty']} not judgeable (empty answer)"
+        lines.append(line + ("" if info["used"] else "; **metric not used**"))
+    return [*lines, ""]
 
 
 def render_report(report: Mapping[str, Any]) -> str:
@@ -35,6 +52,7 @@ def render_report(report: Mapping[str, Any]) -> str:
         lines.append("")
     for ref, comparison in report["comparisons"].items():
         verdict = comparison["verdict"]
+        coverage = comparison.get("ragas_coverage", {})
         lines += [
             f"## Candidate vs {ref}: **{verdict['decision']}**",
             "",
@@ -42,8 +60,9 @@ def render_report(report: Mapping[str, Any]) -> str:
             "",
             *[f"- {reason}" for reason in verdict["reasons"]],
             *[f"- guardrail `{g}` breached" for g in verdict.get("breached_guardrails", [])],
-            *[f"- guardrail `{g}` skipped: not scored in both runs" for g in verdict["skipped_guardrails"]],
+            *[f"- guardrail `{g}` skipped: {gap_reason(g, coverage)}" for g in verdict["skipped_guardrails"]],
             "",
+            *_coverage_lines(coverage),
             f"| metric | {ref} | candidate | delta | 95% CI | sign test p | n |",
             "|---|---|---|---|---|---|---|",
         ]
