@@ -297,7 +297,10 @@ component against `baseline.yaml` or `current-best.yaml` (see
    `bert_score_f1 = 0.0`, so this metric mostly follows the number of
    refusals and can rank two cells the wrong way round
    ([example](changes/2026-12-27-emanual-k20-drift-control.md)). Rescore
-   `answer_correctness` of both runs before recording the verdict.
+   `answer_correctness` of both runs before recording the verdict. `compare`
+   merges only a complete sidecar (see
+   [RAGAS as an optional closing criterion](#ragas-as-an-optional-closing-criterion)),
+   so read the paired delta separately when a single score is missing.
 3. Record the verdict (stage `screen`). Inconclusive or rejected proposals
    stop here; the record keeps the reason.
 4. Confirmation (stage `confirm`): run the Blueprint candidate on `dev`,
