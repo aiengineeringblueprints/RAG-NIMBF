@@ -92,10 +92,8 @@ Numbers come from the rescore sidecars listed above; no benchmark or generation
 was re-run.
 
 ## Follow-ups
-- The EManual best cell (`cs3072`, top-k 20, `transfer-emanual-confirm`) is being
-  rescored (started 2026-12-26 19:15, log
-  `logs/rescore-emanual-confirm-20261226.log` on the Spark). Its scores are not
-  in this record yet.
+- The scores of the EManual cell `cs3072`, top-k 20 (`transfer-emanual-confirm`)
+  are in [the drift control record](2026-12-27-emanual-k20-drift-control.md).
 - Whether `current-best` should turn query refinement off is open: the
   `answer_correctness` gain is not clearly separable from zero, is below the
   regression `min_improvement` of 0.03, and comes with lower `faithfulness`.
