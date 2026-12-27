@@ -42,6 +42,10 @@ Run dir on the Spark: `results/Enterprise-RAG/transfer-emanual-confirm/benchmark
 New EManual best cell: `recursive cs3072/co64 · nomic-embed-text · hybrid
 alpha 0.5 · top-k 20 · query refinement off` (guardrails on).
 
+Update 2026-12-27: the top-k 20 gain did not hold. It comes from fewer refusals,
+and `answer_correctness` is lower than at top-k 10 (see
+[the drift control record](2026-12-27-emanual-k20-drift-control.md)).
+
 ## Verification
 
 ```bash
