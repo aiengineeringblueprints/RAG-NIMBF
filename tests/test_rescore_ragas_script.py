@@ -56,10 +56,12 @@ class FakeEvaluate:
         self.scores_by_answer = scores_by_answer
         self.calls = []
         self.metric_calls = []
+        self.contexts = []
 
     def __call__(self, questions, ground_truths, answers, contexts, *, metric_names, **kwargs):
         self.calls.append(list(answers))
         self.metric_calls.append(tuple(metric_names))
+        self.contexts.append([list(c) for c in contexts])
         per_sample = [{m: self.scores_by_answer[a][m] for m in metric_names} for a in answers]
         means, valid = {}, {}
         for metric in metric_names:
@@ -330,3 +332,118 @@ def test_cli_reports_a_refused_retry_and_continues_with_the_next_run(
 
     assert "judge" in capsys.readouterr().err
     assert _sidecar(runs[1])["evaluator"]["eval_critic_llm"] == "openai:other-judge"
+
+
+# --------------------------------------------------------------------------
+# Runs that stored their contexts (internal adapter): judged on exactly those
+# --------------------------------------------------------------------------
+
+
+def _write_run_with_contexts(run_dir, name, samples, contexts):
+    """Split report layout: one context table, referenced by ``context_ids``."""
+    configs = run_dir / "configs"
+    configs.mkdir(parents=True, exist_ok=True)
+    with gzip.open(configs / f"{name}.samples.json.gz", "wt") as fh:
+        json.dump({"format": 1, "contexts": contexts, "results": [samples]}, fh)
+
+
+def _internal_sample(question, answer, context_ids):
+    # The internal adapter's metadata names no corpus document.
+    return {"question": question, "answer": answer, "ground_truth": "gt",
+            "retrieval_metadata": [{"gold_doc_id": "dataset-doc-0"} for _ in context_ids],
+            "context_ids": context_ids}
+
+
+def test_stored_contexts_are_judged_without_a_corpus(tmp_path, script, judge):
+    _write_run_with_contexts(tmp_path, "cfg", [
+        _internal_sample("q1", "Alpha is first.", [0, 1]), _internal_sample("q2", "Yes.", [2, 0]),
+    ], ["c0", "c1", "c2"])
+    fake = FakeEvaluate(SCORES)
+
+    script.rescore_run(str(tmp_path), None, evaluate=fake)
+
+    assert fake.contexts == [[["c0", "c1"], ["c2", "c0"]]]
+    cfg = _sidecar(tmp_path)
+    assert cfg["n_rescored"] == 2
+    assert cfg["contexts"] == {"source": "stored"}
+    assert "chunking" not in json.loads((tmp_path / "ragas_rescore.json").read_text())
+
+
+def test_stored_contexts_win_over_rebuildable_ones(tmp_path, script, corpus, judge):
+    sample = {**_sample("q1", "Yes."), "context_ids": [0]}
+    # Retrieved nothing: an exact fact, not a reason to replay the search.
+    nothing = {**_sample("q2", "Yes."), "context_ids": []}
+    _write_run_with_contexts(tmp_path, "cfg", [sample, nothing], ["the exact chunk"])
+    fake = FakeEvaluate(SCORES)
+
+    script.rescore_run(str(tmp_path), corpus, evaluate=fake)
+
+    assert fake.contexts == [[["the exact chunk"]]]
+    assert [r["category"] for r in _sidecar(tmp_path)["per_sample"]] == ["answered", "no_context"]
+
+
+def test_rebuilt_contexts_record_their_chunking(tmp_path, script, corpus, judge):
+    # Reports that kept an empty context table are rebuilt as before.
+    _write_run_with_contexts(tmp_path, "cfg", [{**_sample("q1", "Yes."), "context_ids": []}], [])
+    fake = FakeEvaluate(SCORES)
+
+    script.rescore_run(str(tmp_path), corpus, evaluate=fake)
+
+    assert fake.contexts == [[["Alpha document. " * 10]]]
+    assert _sidecar(tmp_path)["contexts"] == {"source": "rebuilt", "chunk_size": 0, "chunk_overlap": 0}
+
+
+def test_retry_on_stored_contexts_ignores_the_chunk_settings(tmp_path, script, corpus, judge):
+    _write_run_with_contexts(tmp_path, "cfg", [_internal_sample("q1", "Beta is second.", [0])], ["c0"])
+    script.rescore_run(str(tmp_path), corpus, evaluate=FakeEvaluate(SCORES))
+    corpus.chunk_size = 256
+    retry = FakeEvaluate({"Beta is second.": {"faithfulness": 0.7, "answer_correctness": 0.1}})
+
+    script.rescore_run(str(tmp_path), corpus, evaluate=retry)
+
+    assert retry.contexts == [[["c0"]]]
+    assert _sidecar(tmp_path)["per_sample"][0]["scores"] == {"faithfulness": 0.7, "answer_correctness": 0.6}
+    assert _sidecar(tmp_path)["contexts"] == {"source": "stored"}
+
+
+def test_retry_keeps_the_context_source_of_the_recorded_scores(tmp_path, script, corpus, judge, capsys):
+    """An older sidecar was scored on rebuilt contexts although the run stored its own."""
+    _write_run(tmp_path, "cfg", [_sample("q1", "Alpha is first."), _sample("q2", "Beta is second.")])
+    script.rescore_run(str(tmp_path), corpus, evaluate=FakeEvaluate(SCORES))
+
+    def as_before(data):
+        del data["configs"]["cfg"]["contexts"]
+        data["chunking"] = {"chunk_size": 0, "chunk_overlap": 0}
+
+    _edit_sidecar(tmp_path, as_before)
+    _write_run_with_contexts(tmp_path, "cfg", [
+        {**_sample("q1", "Alpha is first."), "context_ids": [0]},
+        {**_sample("q2", "Beta is second."), "context_ids": [0]},
+    ], ["stored"])
+    retry = FakeEvaluate(SCORES)
+
+    with pytest.raises(script.RetryError, match="--corpus"):
+        script.rescore_run(str(tmp_path), None, evaluate=retry)
+    assert retry.calls == []
+    script.rescore_run(str(tmp_path), corpus, evaluate=retry)
+
+    assert retry.contexts == [[["Alpha document. " * 10]]]
+    assert "rebuilt contexts" in capsys.readouterr().out
+
+
+def test_cli_needs_a_corpus_only_for_runs_without_stored_contexts(
+    tmp_path, script, judge, monkeypatch, capsys
+):
+    stored, bare = tmp_path / "stored", tmp_path / "bare"
+    _write_run_with_contexts(stored, "cfg", [_internal_sample("q1", "Yes.", [0])], ["c0"])
+    _write_run(bare, "cfg", [_sample("q1", "Yes.")])
+    fake = FakeEvaluate(SCORES)
+    monkeypatch.setattr(script, "evaluate_results", fake)
+
+    monkeypatch.setattr("sys.argv", ["rescore_ragas.py", str(stored)])
+    assert script.main() == 0
+    monkeypatch.setattr("sys.argv", ["rescore_ragas.py", str(bare)])
+    assert script.main() == 1
+
+    assert len(fake.calls) == 1
+    assert "--corpus" in _sidecar(bare)["error"]
