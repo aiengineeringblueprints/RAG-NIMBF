@@ -36,8 +36,16 @@ the refusal rate: the answered subset alone is a biased
 (easier) selection of questions.
 
 ``--configs a,b`` restricts the rescore to configs whose name contains one of
-the substrings. The output is written after every config and configs already
-in it are skipped, so an interrupted rescore resumes where it stopped.
+the substrings. The output is written after every config, so an interrupted
+rescore resumes where it stopped.
+
+Rerunning on a config that is already in the output judges only the scores that
+are still missing (critic failures, rows whose context can be rebuilt now);
+recorded scores are never judged again or replaced. The retry is refused, and
+the entry left as it is, when the recorded judge or chunking differs from the
+current one or the rows belong to other samples (exit code 1). Entries written
+before per-sample rows existed cannot be completed and are left alone; use
+``--out-name`` to rescore such a run into a new file.
 
 Critic configuration comes from the environment, exactly like a run
 (``EVAL_CRITIC_LLM``, ``EVAL_CRITIC_OPENAI_COMPAT_BASE_URL``/
@@ -69,6 +77,7 @@ load_dotenv()
 
 from benchmark.answer_match import classify_answer, ground_truth_insufficient  # noqa: E402
 from benchmark.evaluation import evaluate_results  # noqa: E402
+from benchmark.regression.rescore import row_matches_sample  # noqa: E402
 
 
 class Corpus:
@@ -247,6 +256,134 @@ def _write(out: dict, out_path: str) -> None:
     os.replace(tmp_path, out_path)
 
 
+class RetryError(RuntimeError):
+    """Some configs already in the output could not be completed."""
+
+
+def _current_evaluator() -> dict[str, str]:
+    return {
+        "eval_critic_llm": os.getenv("EVAL_CRITIC_LLM")
+        or os.getenv("GENERATION_LLM", "gemma3:12b"),
+        "eval_critic_embedding": os.getenv("EVAL_CRITIC_EMBEDDING")
+        or os.getenv("EMBEDDING_MODEL", "nomic-embed-text:latest"),
+    }
+
+
+def _judge(evaluate, usable: list[tuple[dict, list[str], dict]], metrics: tuple[str, ...]):
+    """Score ``usable`` (sample, contexts, row) with the critic from the environment."""
+    return evaluate(
+        questions=[s.get("question") or "" for s, _, _ in usable],
+        ground_truths=[s.get("ground_truth") or "" for s, _, _ in usable],
+        answers=[s.get("answer") or "" for s, _, _ in usable],
+        contexts=[c for _, c, _ in usable],
+        llm_model=os.getenv("GENERATION_LLM", os.getenv("EVAL_CRITIC_LLM", "gemma3:12b")),
+        embedding_model=os.getenv("EMBEDDING_MODEL", "nomic-embed-text:latest"),
+        critic_llm_model=os.getenv("EVAL_CRITIC_LLM"),
+        critic_embedding_model=os.getenv("EVAL_CRITIC_EMBEDDING"),
+        ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+        ollama_api_key=os.getenv("OLLAMA_API_KEY"),
+        openai_compat_base_url=os.getenv("OPENAI_COMPAT_BASE_URL"),
+        openai_compat_api_key=os.getenv("OPENAI_COMPAT_API_KEY"),
+        critic_ollama_base_url=os.getenv("EVAL_CRITIC_OLLAMA_BASE_URL"),
+        critic_ollama_api_key=os.getenv("EVAL_CRITIC_OLLAMA_API_KEY"),
+        critic_openai_compat_base_url=os.getenv("EVAL_CRITIC_OPENAI_COMPAT_BASE_URL"),
+        critic_openai_compat_api_key=os.getenv("EVAL_CRITIC_OPENAI_COMPAT_API_KEY"),
+        critic_max_tokens=int(os.getenv("EVAL_CRITIC_MAX_TOKENS", "4096")),
+        critic_thinking_control=os.getenv("EVAL_CRITIC_THINKING_CONTROL", "chat_template_kwargs"),
+        critic_temperature=parse_optional_float(os.getenv("EVAL_CRITIC_TEMPERATURE", "0.0")),
+        critic_max_workers=int(os.getenv("EVAL_CRITIC_MAX_WORKERS", "1")),
+        critic_max_retries=int(os.getenv("EVAL_CRITIC_MAX_RETRIES", "2")),
+        metric_names=metrics,
+    )
+
+
+def _judge_error(result, expected: int) -> str | None:
+    if result.error:
+        return result.error
+    if len(result.per_sample_scores) != expected:
+        return f"critic returned {len(result.per_sample_scores)} scores for {expected} samples"
+    return None
+
+
+def _new_row(index: int, sample: dict) -> dict:
+    return {
+        "index": index,
+        "question": sample.get("question"),
+        "reference": sample.get("ground_truth"),
+        "category": classify_answer(sample.get("answer")),
+        "ground_truth_insufficient": ground_truth_insufficient(sample),
+        "scores": None,
+    }
+
+
+def _entry(per_sample: list[dict], evaluator: dict[str, str]) -> dict:
+    """Output entry of one config, with all aggregates derived from its rows."""
+    scored = [row["scores"] for row in per_sample if row["scores"] is not None]
+    values = {m: [s[m] for s in scored if s.get(m) is not None] for m in METRICS}
+    return {
+        "n_rescored": len(scored),
+        "n_total": len(per_sample),
+        "metric_means": {m: _mean(v) for m, v in values.items() if v},
+        "samples_with_valid_scores": {m: len(v) for m, v in values.items() if v},
+        # benchmark.regression compare refuses runs rescored by different judges.
+        "evaluator": evaluator,
+        **_summarise(per_sample),
+        "per_sample": per_sample,
+    }
+
+
+def _missing_metrics(row: dict) -> tuple[str, ...]:
+    if row["category"] == "empty":
+        return ()
+    return tuple(m for m in METRICS if (row["scores"] or {}).get(m) is None)
+
+
+def _retry_missing(
+    entry: dict, samples: list[dict], corpus: Corpus, chunking: dict | None, evaluate
+) -> tuple[dict, list[str]]:
+    """Judge the scores ``entry`` still misses; return the new entry and problems.
+
+    Each row is judged only for the metrics it misses, and only valid scores
+    are taken over, so a recorded score never changes. ``entry`` itself is not
+    modified.
+    """
+    rows = {row["index"]: {**row} for row in entry["per_sample"]}
+    for index, row in rows.items():
+        if not 0 <= index < len(samples) or not row_matches_sample(row, samples[index]):
+            return entry, [f"row {index} does not match the samples of the run"]
+    per_sample = [rows.get(i) or _new_row(i, sample) for i, sample in enumerate(samples)]
+    groups: dict[tuple[str, ...], list[tuple[dict, list[str], dict]]] = {}
+    for sample, row in zip(samples, per_sample):
+        if metrics := _missing_metrics(row):
+            if contexts := _contexts(sample, corpus):
+                groups.setdefault(metrics, []).append((sample, contexts, row))
+            else:
+                row["category"] = "no_context"
+    if not groups:
+        return entry, []
+
+    evaluator = _current_evaluator()
+    if entry.get("evaluator") != evaluator:
+        return entry, [f"scored by judge {entry.get('evaluator')}, current judge is {evaluator}; "
+                       "not mixing judges"]
+    current_chunking = {"chunk_size": corpus.chunk_size, "chunk_overlap": corpus.chunk_overlap}
+    if chunking != current_chunking:
+        return entry, [f"scored with chunking {chunking}, current chunking is {current_chunking}"]
+
+    problems = []
+    for metrics, usable in groups.items():
+        result = _judge(evaluate, usable, metrics)
+        if error := _judge_error(result, len(usable)):
+            problems.append(error)
+            continue
+        for (sample, _, row), scores in zip(usable, result.per_sample_scores):
+            if row["category"] == "no_context":
+                row["category"] = classify_answer(sample.get("answer"))
+            new = {m: scores[m] for m in metrics if scores.get(m) is not None}
+            row["scores"] = {**dict.fromkeys(METRICS), **(row["scores"] or {}), **new}
+    return {**entry, **_entry(per_sample, evaluator)}, problems
+
+
 def rescore_run(
     run_dir: str,
     corpus: Corpus,
@@ -258,36 +395,45 @@ def rescore_run(
     """Rescore every config of ``run_dir`` and write ``<run_dir>/<out_name>``.
 
     ``config_filter``: only configs whose name contains one of the substrings.
-    The output is rewritten after each config, and configs already present in
-    an existing output file are skipped, so an interrupted run resumes.
+    The output is rewritten after each config. Configs already in it are only
+    completed (see :func:`_retry_missing`), so an interrupted run resumes.
+    Raises :class:`RetryError` after all configs are processed when an existing
+    entry could not be completed; its recorded scores are kept.
     """
     evaluate = evaluate or evaluate_results
     out_path = os.path.join(run_dir, out_name)
     out: dict = _load_existing(out_path) or {"run_dir": run_dir, "chunking": {
         "chunk_size": corpus.chunk_size, "chunk_overlap": corpus.chunk_overlap,
     }, "configs": {}}
+    problems: list[str] = []
     for path in sorted(glob.glob(os.path.join(run_dir, "configs", "*.samples.json.gz"))):
         name = os.path.basename(path)[: len(os.path.basename(path)) - len(".samples.json.gz")]
         if config_filter and not any(part in name for part in config_filter):
             continue
-        if name in out["configs"] and "error" not in out["configs"][name]:
-            print(f"[skip] {name}: already in {out_path}", flush=True)
+        existing = out["configs"].get(name)
+        if existing is not None and "error" not in existing:
+            if not existing.get("per_sample"):
+                print(f"[skip] {name}: {out_path} has no per-sample rows for it, missing scores "
+                      "cannot be retried; use --out-name to rescore into a new file", flush=True)
+                continue
+            entry, failed = _retry_missing(
+                existing, _samples_from(path), corpus, out.get("chunking"), evaluate
+            )
+            problems += [f"{name}: {reason}" for reason in failed]
+            if entry is existing:
+                print(f"[skip] {name}: already in {out_path}", flush=True)
+                continue
+            out["configs"][name] = entry
+            print(f"[retry] {name}: valid scores {existing.get('samples_with_valid_scores')} -> "
+                  f"{entry['samples_with_valid_scores']}", flush=True)
+            _write(out, out_path)
             continue
-        samples = _samples_from(path)
         per_sample: list[dict] = []
         usable: list[tuple[dict, list[str], dict]] = []
-        for index, sample in enumerate(samples):
-            category = classify_answer(sample.get("answer"))
-            row = {
-                "index": index,
-                "question": sample.get("question"),
-                "reference": sample.get("ground_truth"),
-                "category": category,
-                "ground_truth_insufficient": ground_truth_insufficient(sample),
-                "scores": None,
-            }
+        for index, sample in enumerate(_samples_from(path)):
+            row = _new_row(index, sample)
             per_sample.append(row)
-            if category == "empty":
+            if row["category"] == "empty":
                 continue
             contexts = _contexts(sample, corpus)
             if not contexts:
@@ -298,64 +444,22 @@ def rescore_run(
             out["configs"][name] = {"error": "no samples with rebuildable contexts"}
             _write(out, out_path)
             continue
-        result = evaluate(
-            questions=[s.get("question") or "" for s, _, _ in usable],
-            ground_truths=[s.get("ground_truth") or "" for s, _, _ in usable],
-            answers=[s.get("answer") or "" for s, _, _ in usable],
-            contexts=[c for _, c, _ in usable],
-            llm_model=os.getenv("GENERATION_LLM", os.getenv("EVAL_CRITIC_LLM", "gemma3:12b")),
-            embedding_model=os.getenv("EMBEDDING_MODEL", "nomic-embed-text:latest"),
-            critic_llm_model=os.getenv("EVAL_CRITIC_LLM"),
-            critic_embedding_model=os.getenv("EVAL_CRITIC_EMBEDDING"),
-            ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-            ollama_api_key=os.getenv("OLLAMA_API_KEY"),
-            openai_compat_base_url=os.getenv("OPENAI_COMPAT_BASE_URL"),
-            openai_compat_api_key=os.getenv("OPENAI_COMPAT_API_KEY"),
-            critic_ollama_base_url=os.getenv("EVAL_CRITIC_OLLAMA_BASE_URL"),
-            critic_ollama_api_key=os.getenv("EVAL_CRITIC_OLLAMA_API_KEY"),
-            critic_openai_compat_base_url=os.getenv("EVAL_CRITIC_OPENAI_COMPAT_BASE_URL"),
-            critic_openai_compat_api_key=os.getenv("EVAL_CRITIC_OPENAI_COMPAT_API_KEY"),
-            critic_max_tokens=int(os.getenv("EVAL_CRITIC_MAX_TOKENS", "4096")),
-            critic_thinking_control=os.getenv("EVAL_CRITIC_THINKING_CONTROL", "chat_template_kwargs"),
-            critic_temperature=parse_optional_float(os.getenv("EVAL_CRITIC_TEMPERATURE", "0.0")),
-            critic_max_workers=int(os.getenv("EVAL_CRITIC_MAX_WORKERS", "1")),
-            critic_max_retries=int(os.getenv("EVAL_CRITIC_MAX_RETRIES", "2")),
-            metric_names=METRICS,
-        )
-        if result.error:
-            out["configs"][name] = {"error": result.error}
-            print(f"[err] {name}: {result.error}", flush=True)
-            _write(out, out_path)
-            continue
-        if len(result.per_sample_scores) != len(usable):
-            out["configs"][name] = {"error": (
-                f"critic returned {len(result.per_sample_scores)} scores "
-                f"for {len(usable)} samples"
-            )}
+        result = _judge(evaluate, usable, METRICS)
+        if error := _judge_error(result, len(usable)):
+            out["configs"][name] = {"error": error}
+            print(f"[err] {name}: {error}", flush=True)
             _write(out, out_path)
             continue
         for (_, _, row), scores in zip(usable, result.per_sample_scores):
             row["scores"] = {metric: scores.get(metric) for metric in METRICS}
-        out["configs"][name] = {
-            "n_rescored": len(usable),
-            "n_total": len(samples),
-            "metric_means": result.metric_means,
-            "samples_with_valid_scores": result.samples_with_valid_scores,
-            # benchmark.regression compare refuses runs rescored by different judges.
-            "evaluator": {
-                "eval_critic_llm": os.getenv("EVAL_CRITIC_LLM")
-                or os.getenv("GENERATION_LLM", "gemma3:12b"),
-                "eval_critic_embedding": os.getenv("EVAL_CRITIC_EMBEDDING")
-                or os.getenv("EMBEDDING_MODEL", "nomic-embed-text:latest"),
-            },
-            **_summarise(per_sample),
-            "per_sample": per_sample,
-        }
-        print(f"[ok] {name}: raw {result.metric_means} answered "
+        out["configs"][name] = _entry(per_sample, _current_evaluator())
+        print(f"[ok] {name}: raw {out['configs'][name]['metric_means']} answered "
               f"{out['configs'][name]['metric_means_answered']}", flush=True)
         _write(out, out_path)
     _write(out, out_path)
     print(f"written {out_path}", flush=True)
+    if problems:
+        raise RetryError(f"{out_path}: recorded scores kept, not completed: " + "; ".join(problems))
     return out
 
 
@@ -371,16 +475,21 @@ def main() -> int:
     )
     parser.add_argument(
         "--out-name", default="ragas_rescore.json",
-        help="output file name inside each run dir (existing configs are skipped)",
+        help="output file name inside each run dir (configs already in it are only completed)",
     )
     args = parser.parse_args()
     corpus = Corpus(args.corpus, args.chunk_size, args.chunk_overlap)
     config_filter = tuple(p.strip() for p in args.configs.split(",") if p.strip()) or None
     exit_code = 0
     for run_dir in args.run_dirs:
-        result = rescore_run(
-            run_dir, corpus, config_filter=config_filter, out_name=args.out_name,
-        )
+        try:
+            result = rescore_run(
+                run_dir, corpus, config_filter=config_filter, out_name=args.out_name,
+            )
+        except RetryError as exc:
+            print(f"[err] {exc}", file=sys.stderr, flush=True)
+            exit_code = 1
+            continue
         if any("error" in v for v in result["configs"].values()):
             exit_code = 1
     return exit_code

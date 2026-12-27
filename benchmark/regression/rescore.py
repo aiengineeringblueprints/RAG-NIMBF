@@ -59,7 +59,8 @@ def _status(
     }
 
 
-def _matches(row: Mapping[str, Any], sample: Mapping[str, Any]) -> bool:
+def row_matches_sample(row: Mapping[str, Any], sample: Mapping[str, Any]) -> bool:
+    """Whether a sidecar row was computed from ``sample`` (question + reference)."""
     if row.get("question") != sample.get("question"):
         return False
     # Sidecars written before the reference was recorded are checked by question only.
@@ -90,7 +91,7 @@ def merge_rescore(
 
     rows = {row["index"]: row for row in entry.get("per_sample") or []}
     for index, row in rows.items():
-        if not 0 <= index < len(results) or not _matches(row, results[index]):
+        if not 0 <= index < len(results) or not row_matches_sample(row, results[index]):
             raise ValueError(f"{path}: row {index} does not match the samples of {report_path}")
     missing = [i for i in range(len(results)) if i not in rows]
     unjudged = [i for i, row in rows.items() if row.get("category") == "no_context"]
