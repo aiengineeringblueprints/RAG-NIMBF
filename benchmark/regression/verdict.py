@@ -9,12 +9,15 @@ maps and stores it.
 
 RAGAS is an optional closing criterion:
 
-- ``pending``: neither run carries RAGAS scores; the verdict closed on the
-  math metrics.
+- ``pending``: no RAGAS metric could be compared, or the preferred primary
+  metric is a RAGAS metric that was left out because too few samples are
+  scored in both runs (``ragas_coverage``); the verdict closed on the math
+  metrics.
 - ``confirmed``: RAGAS scores are present (in-run or merged from the rescore
   sidecar) and did not overturn an acceptance.
 - ``vetoed``: the math metrics alone would accept, but with RAGAS the
   verdict is no longer ``accepted`` (e.g. a faithfulness guardrail breach).
+  Takes precedence over ``pending``.
 
 Records are only built from comparisons whose ``config_check`` is ``ok``:
 runs scored differently or without a recorded config are never recorded.
@@ -30,20 +33,24 @@ from typing import Any
 
 from benchmark.regression.compare import decide
 from benchmark.regression.criteria import RegressionCriteria
+from benchmark.regression.metrics import RAGAS_METRICS
 
 SCHEMA_PATH = Path(__file__).with_name("verdict.schema.json")
 SCHEMA_VERSION = 1
 STAGES = ("screen", "confirm")
-RAGAS_METRICS = frozenset({"answer_correctness", "faithfulness"})
 _DECISIONS = {"accept": "accepted", "reject": "rejected", "inconclusive": "inconclusive"}
 
 
-def _ragas_status(metrics: Mapping[str, Any], verdict: Mapping[str, Any], criteria: RegressionCriteria) -> str:
+def _ragas_status(comparison: Mapping[str, Any], criteria: RegressionCriteria) -> str:
+    metrics, verdict = comparison["metrics"], comparison["verdict"]
     if not RAGAS_METRICS & set(metrics):
         return "pending"
     math_only = decide({k: v for k, v in metrics.items() if k not in RAGAS_METRICS}, criteria)
     if math_only["decision"] == "accept" and verdict["decision"] != "accept":
         return "vetoed"
+    preferred = comparison.get("ragas_coverage", {}).get(criteria.primary[0])
+    if preferred is not None and not preferred["used"]:
+        return "pending"
     return "confirmed"
 
 
@@ -107,7 +114,8 @@ def build_verdict_record(
         "ci95": list(entry["ci95"]) if entry else None,
         "breached_guardrails": list(verdict.get("breached_guardrails", [])),
         "skipped_guardrails": list(verdict.get("skipped_guardrails", [])),
-        "ragas": _ragas_status(metrics, verdict, criteria),
+        "ragas": _ragas_status(comparison, criteria),
+        "ragas_coverage": {k: dict(v) for k, v in comparison.get("ragas_coverage", {}).items()},
         "reasons": list(verdict.get("reasons", [])),
         "compute_cost": {
             "sample_seconds_total": candidate.get("latency", {}).get("metrics", {}).get("total_seconds_sum"),

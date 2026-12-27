@@ -10,12 +10,17 @@ Rows are joined by index (the sidecar was computed from that very samples
 file) and checked against the sample key, question + reference answer; a
 mismatch means the sidecar belongs to another run and raises.
 
-The scores are merged into ``ragas_scores`` only when the sidecar covers the
-whole run: every sample has a row and every non-empty answer has a score for
-every rescored metric (``no_context`` rows and judge failures do not). A partial sidecar would let the primary
-metric be decided on a biased subset of questions, so it is reported and
-ignored instead; ``compare`` then behaves as without a sidecar (primary
-fallback to the RAGAS-free metric).
+Each metric is merged into ``ragas_scores`` on its own, and only when the
+sidecar scores at least 95 % of the run's judgeable samples
+(``metrics.MIN_RAGAS_COVERAGE``). Judgeable is every non-empty answer, so a
+missing row, a ``no_context`` row and a judge failure all count as missing. A
+merged metric replaces the in-run scores on every sample, so one metric never
+mixes two judges. A metric below the threshold would let the verdict rest on a
+biased subset of questions: it is reported and not used, and ``compare``
+behaves as without a sidecar for it. Its scores are kept in
+``ragas_scores_unused`` so ``compare`` can still report the paired gap. A
+rescore without a single score (critic down, no contexts) counts as zero
+scores for both RAGAS metrics, so it does not look like one never attempted.
 """
 
 from __future__ import annotations
@@ -24,6 +29,8 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+from benchmark.regression.metrics import RAGAS_METRICS, coverage_threshold, covers, is_judgeable
 
 SIDECAR_NAME = "ragas_rescore.json"
 
@@ -48,7 +55,12 @@ def sidecar_path(report_path: str | Path) -> Path:
 
 
 def _status(
-    status: str, path: Path | None, reason: str, n_merged: int = 0, evaluator: dict | None = None
+    status: str,
+    path: Path | None,
+    reason: str,
+    n_merged: int = 0,
+    evaluator: dict | None = None,
+    metrics: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -56,10 +68,12 @@ def _status(
         "reason": reason,
         "n_merged": n_merged,
         "evaluator": evaluator,
+        "metrics": metrics or {},
     }
 
 
-def _matches(row: Mapping[str, Any], sample: Mapping[str, Any]) -> bool:
+def row_matches_sample(row: Mapping[str, Any], sample: Mapping[str, Any]) -> bool:
+    """Whether a sidecar row was computed from ``sample`` (question + reference)."""
     if row.get("question") != sample.get("question"):
         return False
     # Sidecars written before the reference was recorded are checked by question only.
@@ -72,8 +86,10 @@ def merge_rescore(
     """Return ``results`` with the sidecar's RAGAS scores merged, plus a status.
 
     Status ``absent`` (no sidecar or no entry for this config), ``partial``
-    (sidecar does not cover every judgeable sample; nothing merged) or
-    ``merged``. ``evaluator`` in the status is the judge the sidecar recorded
+    (no metric reaches the coverage threshold; nothing merged) or ``merged``
+    (at least one does). ``metrics`` in the status holds per metric the
+    ``judgeable`` and ``scored`` samples and whether it was ``merged``;
+    ``evaluator`` in the status is the judge the sidecar recorded
     (``None`` for sidecars that predate the record). Raises when the sidecar
     rows name other samples than the run, since then it belongs to another run.
     """
@@ -85,36 +101,51 @@ def merge_rescore(
     entry = (json.loads(path.read_text(encoding="utf-8")).get("configs") or {}).get(config)
     if entry is None:
         return results, _status("absent", path, f"sidecar has no entry for config {config!r}")
-    if "error" in entry:
-        return results, _status("partial", path, f"rescore failed: {entry['error']}")
+    failed = "error" in entry
+    if not failed and not entry.get("per_sample"):
+        return results, _status("partial", path, "sidecar has no per-sample rows for this config")
 
     rows = {row["index"]: row for row in entry.get("per_sample") or []}
     for index, row in rows.items():
-        if not 0 <= index < len(results) or not _matches(row, results[index]):
+        if not 0 <= index < len(results) or not row_matches_sample(row, results[index]):
             raise ValueError(f"{path}: row {index} does not match the samples of {report_path}")
-    missing = [i for i in range(len(results)) if i not in rows]
-    unjudged = [i for i, row in rows.items() if row.get("category") == "no_context"]
-    metrics = sorted({m for row in rows.values() for m in (row.get("scores") or {})})
-    unscored = [
-        i for i, row in rows.items()
-        if row.get("category") not in ("empty", "no_context")
-        and any((row.get("scores") or {}).get(m) is None for m in metrics)
+
+    judgeable = [i for i, result in enumerate(results) if is_judgeable(result)]
+    no_row = sum(1 for i in judgeable if i not in rows)
+    no_context = sum(1 for i in judgeable if rows.get(i, {}).get("category") == "no_context")
+    metrics: dict[str, dict[str, Any]] = {}
+    merged_samples: set[int] = set()
+    names = {m for row in rows.values() for m in (row.get("scores") or {})} or RAGAS_METRICS
+    for metric in sorted(names):
+        scores = {i: (row.get("scores") or {}).get(metric) for i, row in rows.items()}
+        scored = sum(1 for i in judgeable if scores.get(i) is not None)
+        merged = covers(scored, len(judgeable))
+        metrics[metric] = {"judgeable": len(judgeable), "scored": scored, "merged": merged}
+        in_run = any((r.get("ragas_scores") or {}).get(metric) is not None for r in results)
+        if merged:
+            merged_samples.update(i for i, value in scores.items() if value is not None)
+        elif in_run:
+            continue
+        target = "ragas_scores" if merged else "ragas_scores_unused"
+        for index, record in enumerate(results):
+            record[target] = {**(record.get(target) or {}), metric: scores.get(index)}
+
+    ignored = [
+        f"{metric} ignored: {info['scored']} of {info['judgeable']} judgeable samples scored, "
+        f"below {coverage_threshold()}"
+        for metric, info in metrics.items()
+        if not info["merged"]
     ]
-    if missing or unjudged or unscored:
-        return results, _status(
-            "partial", path,
-            f"{len(missing)} samples without a row, {len(unjudged)} without rebuildable context, "
-            f"{len(unscored)} without a score for every metric",
-        )
-
-    merged = 0
-    for index, row in rows.items():
-        scores = {k: v for k, v in (row.get("scores") or {}).items() if v is not None}
-        if scores:
-            record = results[index]
-            record["ragas_scores"] = {**(record.get("ragas_scores") or {}), **scores}
-            merged += 1
+    gaps = f"{no_row} samples without a row, {no_context} without rebuildable context"
+    if not merged_samples:
+        reason = f"rescore failed: {entry['error']}" if failed else "; ".join([*ignored, gaps])
+        return results, _status("partial", path, reason, metrics=metrics)
+    reason = f"{len(merged_samples)} of {len(results)} samples scored"
     return results, _status(
-        "merged", path, f"{merged} of {len(results)} samples scored", merged, entry.get("evaluator")
+        "merged",
+        path,
+        "; ".join([reason, *ignored, *([gaps] if ignored else [])]),
+        len(merged_samples),
+        entry.get("evaluator"),
+        metrics,
     )
-

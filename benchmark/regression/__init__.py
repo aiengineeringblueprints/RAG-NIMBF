@@ -14,7 +14,7 @@ Three steps, each a pure function so they can be tested without a model:
 Radar proposal protocol (spec #130):
 
 - :func:`merge_rescore` merges a ``scripts/rescore_ragas.py`` sidecar into a
-  run's RAGAS scores, so ``compare`` judges on them when they cover the run.
+  run's RAGAS scores, so ``compare`` judges on each metric that covers at least 95 % of it.
 - :func:`build_verdict_record` / :func:`record_verdict` turn a comparison
   into the verdict record a Radar proposal ends in.
 

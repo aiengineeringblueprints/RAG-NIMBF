@@ -7,11 +7,12 @@ import datetime as dt
 import json
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Mapping, Sequence
 
+from benchmark.providers import parse_model_id
 from benchmark.regression.compare import compare_runs
 from benchmark.regression.criteria import RegressionCriteria
-from benchmark.regression.metrics import summarize_run
+from benchmark.regression.metrics import RAGAS_METRICS, is_judgeable, summarize_run
 from benchmark.regression.question_set import (
     SPLITS,
     freeze_question_set,
@@ -98,21 +99,69 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def _check_rescore_judges(config_check: dict, rescore: dict) -> dict:
-    """Extend the run config check to the judges of merged RAGAS rescores.
+_JUDGE_FIELDS = ("eval_critic_llm", "eval_critic_embedding")
 
-    Rescored metrics come from ``scripts/rescore_ragas.py``, not from the
-    recorded run config, so their judge is checked separately: different
-    judges invalidate the comparison, an unrecorded judge leaves it
-    unverified (no verdict record).
+
+def _judge_id(judge: Mapping[str, Any] | None) -> tuple[tuple[str, str], ...] | None:
+    """Comparable identity of a recorded judge; ``None`` when not fully recorded."""
+    if not judge or not all(judge.get(field) for field in _JUDGE_FIELDS):
+        return None
+    return tuple(parse_model_id(judge[field]) for field in _JUDGE_FIELDS)
+
+
+def _check_rescore_judges(
+    config_check: dict,
+    rescore: Mapping[str, dict],
+    configs: Mapping[str, Mapping[str, Any] | None],
+    results: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> dict:
+    """Extend the run config check to the judges behind the RAGAS scores.
+
+    A metric's scores come from the rescore sidecar when it was merged and from
+    in-run RAGAS otherwise, so two runs with equal configs can still hold
+    scores of different judges. Per metric the candidate is checked against
+    each reference run as soon as one side was rescored: different judges
+    invalidate the comparison, an unrecorded judge leaves it unverified (no
+    verdict record). Two in-run scored runs are covered by the config check.
     """
-    merged = {name: s.get("evaluator") for name, s in rescore.items() if s["status"] == "merged"}
-    unrecorded = [f"{name}: rescore judge" for name, judge in merged.items() if not judge]
-    judges = {json.dumps(j, sort_keys=True) for j in merged.values() if j}
-    check = {**config_check, "missing": [*config_check.get("missing", []), *unrecorded]}
-    if len(judges) > 1:
-        print(f"RAGAS rescore judge differs between runs: {merged}", file=sys.stderr)
-        check["mismatches"] = {**config_check.get("mismatches", {}), "rescore_evaluator": merged}
+
+    def judge_of(name: str, metric: str) -> tuple[str, Mapping[str, Any] | None] | None:
+        """(origin, recorded judge) of the run's scores; ``None`` without scores."""
+        if rescore[name]["metrics"].get(metric, {}).get("merged"):
+            return "rescore", rescore[name]["evaluator"]
+        if any((r.get("ragas_scores") or {}).get(metric) is not None for r in results[name] if is_judgeable(r)):
+            config = configs[name] or {}
+            return "in-run", {field: config.get(field) for field in _JUDGE_FIELDS}
+        return None
+
+    unrecorded = [
+        f"{name}: rescore judge"
+        for name, status in rescore.items()
+        if status["status"] == "merged" and _judge_id(status["evaluator"]) is None
+    ]
+    mismatches: dict[str, dict[str, Any]] = {}
+    for metric in sorted(RAGAS_METRICS):
+        candidate = judge_of("candidate", metric)
+        for ref in rescore:
+            reference = judge_of(ref, metric)
+            if ref == "candidate" or candidate is None or reference is None:
+                continue
+            sides = {ref: reference, "candidate": candidate}
+            if all(origin == "in-run" for origin, _ in sides.values()):
+                continue
+            ids = {name: _judge_id(judge) for name, (_, judge) in sides.items()}
+            if None in ids.values():
+                unrecorded += [f"{name}: {sides[name][0]} judge" for name, judge in ids.items() if judge is None]
+            elif ids[ref] != ids["candidate"]:
+                mismatches.setdefault(f"{metric} judge", {}).update(
+                    {name: {"scored": origin, **(judge or {})} for name, (origin, judge) in sides.items()}
+                )
+
+    check = {**config_check, "missing": [*config_check.get("missing", []), *dict.fromkeys(unrecorded)]}
+    if mismatches:
+        for field, values in mismatches.items():
+            print(f"{field} differs between runs: {values}", file=sys.stderr)
+        check["mismatches"] = {**config_check.get("mismatches", {}), **mismatches}
         check["status"] = "invalid"
     elif unrecorded and check["status"] == "ok":
         check["status"] = "unverified"
@@ -132,7 +181,8 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     criteria = RegressionCriteria.load(args.criteria)
     runs = {"baseline": args.baseline, "best": args.best, "candidate": args.candidate}
 
-    config_check = check_run_configs({name: find_run_config(path) for name, path in runs.items()})
+    configs = {name: find_run_config(path) for name, path in runs.items()}
+    config_check = check_run_configs(configs)
     if config_check["status"] == "invalid":
         for field, values in config_check["mismatches"].items():
             print(f"evaluation setting {field} differs between runs: {values}", file=sys.stderr)
@@ -150,9 +200,14 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         results[name], rescore[name] = merge_rescore(path, load_run_results(path))
         if rescore[name]["status"] == "partial":
             print(f"warning: {name}: RAGAS rescore sidecar ignored ({rescore[name]['reason']})", file=sys.stderr)
-    config_check = _check_rescore_judges(config_check, rescore)
+        elif not all(info["merged"] for info in rescore[name]["metrics"].values()):
+            print(f"warning: {name}: RAGAS rescore sidecar used in part ({rescore[name]['reason']})", file=sys.stderr)
+    config_check = _check_rescore_judges(config_check, rescore, configs, results)
     if config_check["status"] == "invalid":
-        print("runs were rescored differently; refusing to compare", file=sys.stderr)
+        print(
+            "runs were rescored differently; refusing to compare (rescore all runs with the same judge)",
+            file=sys.stderr,
+        )
         return 1
     report = {
         "split": args.split,

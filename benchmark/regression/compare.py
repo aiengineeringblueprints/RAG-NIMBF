@@ -10,7 +10,14 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from benchmark.regression.criteria import RegressionCriteria, as_criteria
-from benchmark.regression.metrics import LOWER_IS_BETTER, sample_metrics
+from benchmark.regression.metrics import (
+    LOWER_IS_BETTER,
+    RAGAS_METRICS,
+    coverage_threshold,
+    covers,
+    is_judgeable,
+    sample_metrics,
+)
 from benchmark.regression.question_set import SampleKey, question_categories, sample_keys
 
 
@@ -102,8 +109,81 @@ def _worsening(name: str, value: float) -> float:
     return value if name in LOWER_IS_BETTER else -value
 
 
-def decide(metrics: Mapping[str, Mapping[str, Any]], criteria: RegressionCriteria) -> dict[str, Any]:
-    """Accept / reject / inconclusive from per-metric comparisons and criteria."""
+def _ragas_coverage(
+    base: Mapping[SampleKey, Mapping[str, Any]], cand: Mapping[SampleKey, Mapping[str, Any]], name: str
+) -> dict[str, Any] | None:
+    """How many judgeable samples have a ``name`` score in both runs.
+
+    ``None`` when neither run attempted the metric; attempted without a single
+    score is a gap like any other. Scores a rescore sidecar did not get merged
+    for (``ragas_scores_unused``) count here, so the gap is reported, but a
+    metric resting on them is not used. A pair with an empty answer in either
+    run is not judgeable, whether or not a judge scored it (in-run RAGAS does).
+    """
+    if not any(
+        name in (result.get(field) or {})
+        for result in (*base.values(), *cand.values())
+        for field in ("ragas_scores", "ragas_scores_unused")
+    ):
+        return None
+
+    def score(result: Mapping[str, Any]) -> tuple[Any, bool]:
+        value = sample_metrics(result)[name]
+        if value is not None:
+            return value, False
+        value = (result.get("ragas_scores_unused") or {}).get(name)
+        return value, value is not None
+
+    judgeable = empty = scored = scored_base = scored_cand = 0
+    unmerged = False
+    for key, base_result in base.items():
+        (b, b_unused), (c, c_unused) = score(base_result), score(cand[key])
+        unmerged |= b_unused or c_unused
+        if not (is_judgeable(base_result) and is_judgeable(cand[key])):
+            empty += 1
+            continue
+        judgeable += 1
+        scored_base += b is not None
+        scored_cand += c is not None
+        scored += b is not None and c is not None
+    return {
+        "judgeable": judgeable,
+        "scored": scored,
+        "left_out": judgeable - scored,
+        "empty": empty,
+        "scored_baseline": scored_base,
+        "scored_candidate": scored_cand,
+        "used": covers(scored, judgeable) and not unmerged,
+    }
+
+
+def gap_reason(name: str, coverage: Mapping[str, Mapping[str, Any]]) -> str:
+    """Why ``name`` is missing from the comparison."""
+    info = coverage.get(name)
+    if info is None or info["used"]:
+        return "not scored in both runs"
+    if not info["scored_baseline"] or not info["scored_candidate"]:
+        return (
+            f"not scored in both runs: baseline {info['scored_baseline']}, candidate "
+            f"{info['scored_candidate']} of {info['judgeable']} judgeable samples"
+        )
+    shared = f"scored in both runs for {info['scored']} of {info['judgeable']} judgeable samples"
+    if covers(info["scored"], info["judgeable"]):
+        return f"{shared}, but the rescore of one run covers less than {coverage_threshold()} of its own answers"
+    return f"{shared}, below {coverage_threshold()}"
+
+
+def decide(
+    metrics: Mapping[str, Mapping[str, Any]],
+    criteria: RegressionCriteria,
+    coverage: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Accept / reject / inconclusive from per-metric comparisons and criteria.
+
+    ``coverage`` (``ragas_coverage`` of the comparison) only words the reasons;
+    metrics below the threshold are already absent from ``metrics``.
+    """
+    coverage = coverage or {}
     primary = next((m for m in criteria.primary if m in metrics), None)
     reasons: list[str] = []
     skipped: list[str] = []
@@ -130,14 +210,19 @@ def decide(metrics: Mapping[str, Mapping[str, Any]], criteria: RegressionCriteri
             "decision": "reject" if breached else "inconclusive",
             "primary": None,
             "primary_fallback": False,
-            "reasons": reasons + ["no primary metric available in both runs"],
+            "reasons": [
+                *reasons,
+                "no primary metric available in both runs",
+                *(f"{m} {gap_reason(m, coverage)}" for m in criteria.primary if m in coverage),
+            ],
             "skipped_guardrails": skipped,
             "breached_guardrails": sorted(set(breached_guardrails)),
         }
     primary_fallback = primary != criteria.primary[0]
     if primary_fallback:
         reasons.append(
-            f"primary metric fell back to {primary} ({criteria.primary[0]} not scored in both runs)"
+            f"primary metric fell back to {primary} "
+            f"({criteria.primary[0]} {gap_reason(criteria.primary[0], coverage)})"
         )
 
     entry = metrics[primary]
@@ -184,7 +269,9 @@ def compare_runs(
     question sets is not fair and raises. Each metric is compared on the
     samples both runs scored: mean delta (candidate - baseline), paired
     cluster-bootstrap 95% CI, and an exact per-question sign test (McNemar)
-    for 0/1 metrics.
+    for 0/1 metrics. A RAGAS metric is used only when both runs scored at
+    least 95 % of the judgeable samples (``ragas_coverage``); pairs with an
+    empty answer in either run are not judgeable and stay out of it.
     """
     criteria = as_criteria(criteria)
     base_keys, cand_keys = sample_keys(baseline), sample_keys(candidate)
@@ -215,16 +302,31 @@ def compare_runs(
 
     base, cand = by_key(baseline, base_keys), by_key(candidate, cand_keys)
     names = sorted({name for m in base.values() for name in m})
+    base_results, cand_results = dict(zip(base_keys, baseline)), dict(zip(cand_keys, candidate))
+    coverage = {
+        name: info
+        for name in sorted(RAGAS_METRICS)
+        if (info := _ragas_coverage(base_results, cand_results, name)) is not None
+    }
+    judgeable = {key for key in base_keys if is_judgeable(base_results[key]) and is_judgeable(cand_results[key])}
     metrics: dict[str, dict[str, Any]] = {}
     for name in names:
+        if name in coverage and not coverage[name]["used"]:
+            continue
         # Per-sample metrics differ by category (no retrieval scores on
         # unanswerable questions), so compare on the samples both scored.
         triples = [
             (base[key][name], cand[key][name], key[0])
             for key in base_keys
             if base[key].get(name) is not None and cand[key].get(name) is not None
+            and (name not in RAGAS_METRICS or key in judgeable)
         ]
         if triples:
             metrics[name] = _metric_comparison(Paired.from_triples(triples), criteria)
 
-    return {"n": len(base_keys), "metrics": metrics, "verdict": decide(metrics, criteria)}
+    return {
+        "n": len(base_keys),
+        "metrics": metrics,
+        "ragas_coverage": coverage,
+        "verdict": decide(metrics, criteria, coverage),
+    }
