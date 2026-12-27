@@ -155,7 +155,8 @@ python -m benchmark.reporting.ragas_rescore results/runN \
 - **Runs without stored contexts** (MCP runs that keep only retrieval
   metadata, e.g. the MultiHop-RAG wave-4 blocks): use
   `scripts/rescore_ragas.py --corpus <corpus>` instead, which rebuilds the
-  contexts from the corpus. It also classifies answers (`answered` /
+  contexts from the corpus (runs with stored contexts work there too, without
+  `--corpus`; needed for the sidecar `benchmark.regression compare` reads). It also classifies answers (`answered` /
   `refusal` / `empty`) and reports `metric_means_answered` next to the raw
   means; report answered-only faithfulness together with the refusal rate.
   Running it again on the same run judges only the scores still missing and

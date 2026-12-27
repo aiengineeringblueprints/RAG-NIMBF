@@ -394,15 +394,20 @@ python -m benchmark.regression verdict \
 Screening and most Blueprint runs skip RAGAS (2–3 h per config). RAGAS is
 added afterwards for the runs that matter, without regenerating answers:
 
-1. `python scripts/rescore_ragas.py <run dir> --corpus <corpus dir>
-   --chunk-size 1000 --chunk-overlap 200` writes `<run dir>/ragas_rescore.json`
-   (faithfulness + answer correctness per sample; contexts are rebuilt from
-   the corpus — whole documents when the run stored no chunk index, which
-   overstates faithfulness, so rescore baseline and candidate the same way).
+1. `python scripts/rescore_ragas.py <run dir>` writes
+   `<run dir>/ragas_rescore.json` (faithfulness + answer correctness per
+   sample). Runs that stored their contexts, such as the internal-pipeline
+   screening runs, are judged on exactly those. For runs that stored none, add
+   `--corpus <corpus dir> --chunk-size 1000 --chunk-overlap 200`: contexts are
+   then rebuilt from the corpus — whole documents when the run stored no chunk
+   index, which overstates faithfulness. Each entry records which source was
+   used (`contexts.source`: `stored` or `rebuilt`); `compare` does not check
+   it, so make sure baseline and candidate used the same one.
    Run the same command again to retry scores the judge failed on: only the
    missing scores are judged, recorded ones are never judged again or
    replaced. The retry is refused (exit code 1, entry unchanged) when the
-   judge or the chunking differs from the recorded one. Sidecars without
+   judge or the chunking of rebuilt contexts differs from the recorded one,
+   and it keeps the context source of the recorded scores. Sidecars without
    `per_sample` rows (older format) are left alone; rescore those with
    `--out-name` into a new file.
 2. `compare` picks the sidecar up automatically (`<run dir>/ragas_rescore.json`
@@ -412,9 +417,11 @@ added afterwards for the runs that matter, without regenerating answers:
      It is then compared on the samples scored in both. The same rule applies
      to scores from in-run RAGAS.
    - Every non-empty answer is judgeable. A judge failure, a missing row and
-     a sample without rebuildable context count as missing. A pair with an
-     empty, unscored answer in either run is not judgeable and is counted
-     separately (`empty`).
+     a sample without context count as missing. A pair with an empty answer
+     in either run is not judgeable, even if in-run RAGAS scored it: it is
+     left out of the metric and counted separately (`empty`). Check that
+     number, because a candidate that often returns nothing is not penalised
+     by the RAGAS metrics.
    - Below the threshold the metric is not used: the primary metric falls
      back, a guardrail is skipped, and the report says why. The other RAGAS
      metric is not affected.
@@ -430,9 +437,12 @@ added afterwards for the runs that matter, without regenerating answers:
    error. The report lists the sidecar status per run (`merged` = at least
    one metric merged, `partial` = none, `absent`).
    The sidecar records its judge (`EVAL_CRITIC_LLM` / `EVAL_CRITIC_EMBEDDING`
-   at rescore time): runs whose rescores of the same metric
-   come from different judges are refused, and a sidecar without the record (written before it existed) leaves the
-   comparison `unverified`, so no verdict is recorded — rescore again.
+   at rescore time). Per metric, the judge behind the candidate's scores must
+   be the one behind the reference run's scores, whether they come from a
+   sidecar or from in-run RAGAS (then the judge of the run config). Different
+   judges are refused — rescore all runs with the same judge. A judge that is
+   not recorded (older sidecars) leaves the comparison `unverified`, so no
+   verdict is recorded — rescore again.
 3. The verdict record then reports RAGAS as:
    - `pending` — no RAGAS metric in the comparison yet (also when only one
      run is rescored), or `answer_correctness` is below the coverage
