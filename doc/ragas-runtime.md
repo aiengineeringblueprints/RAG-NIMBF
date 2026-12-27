@@ -158,6 +158,9 @@ python -m benchmark.reporting.ragas_rescore results/runN \
   contexts from the corpus. It also classifies answers (`answered` /
   `refusal` / `empty`) and reports `metric_means_answered` next to the raw
   means; report answered-only faithfulness together with the refusal rate.
+  Running it again on the same run judges only the scores still missing and
+  refuses to continue with another judge
+  (`doc/changes/2026-12-27-ragas-rescore-coverage-threshold.md`).
   See `doc/changes/2026-12-13-rescore-answered-only-and-prompt-control.md`.
   A refusal (`benchmark.answer_match.classify_answer`) is a short decline
   (refusal phrase, at most 30 words) or a long answer that opens with a

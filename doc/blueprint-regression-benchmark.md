@@ -213,14 +213,16 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
 - **reject**: CI entirely below 0, or a guardrail breached — the
   improvement does not outweigh the trade-off.
 - **inconclusive**: anything else; keep the reference.
-- If the first `primary` metric is missing (RAGAS off), the verdict uses the
+- If the first `primary` metric is missing (RAGAS off, or
+  [too few samples scored](#ragas-as-an-optional-closing-criterion)), the verdict uses the
   fallback and says so (`primary_fallback: true`, "(fallback)" in the
   report). BERTScore measures similarity, not correctness — treat such a
   verdict as provisional.
 - **Guardrails** (worsening allowed at most, point estimate): faithfulness
   −0.03, `hit@5` −0.03, abstention on unanswerable −0.10, false refusals
   +0.02, `total_seconds` +25 %, cost +25 %. Guardrails whose metric is not
-  scored in both runs are skipped and listed in the report.
+  scored in both runs, or a RAGAS metric below the coverage threshold, are
+  skipped and listed in the report with the reason.
 
 ### Threshold rationale
 
@@ -298,9 +300,9 @@ component against `baseline.yaml` or `current-best.yaml` (see
    refusals and can rank two cells the wrong way round
    ([example](changes/2026-12-27-emanual-k20-drift-control.md)). Rescore
    `answer_correctness` of both runs before recording the verdict. `compare`
-   merges only a complete sidecar (see
-   [RAGAS as an optional closing criterion](#ragas-as-an-optional-closing-criterion)),
-   so read the paired delta separately when a single score is missing.
+   uses it once at least 95 % of the judgeable samples are scored in both
+   runs (see
+   [RAGAS as an optional closing criterion](#ragas-as-an-optional-closing-criterion)).
 3. Record the verdict (stage `screen`). Inconclusive or rejected proposals
    stop here; the record keeps the reason.
 4. Confirmation (stage `confirm`): run the Blueprint candidate on `dev`,
@@ -376,7 +378,8 @@ python -m benchmark.regression verdict \
 - A record holds the verdict (`accepted` / `rejected` / `inconclusive`),
   whether it is `provisional` (screening on the fallback metric), the
   primary metric with delta and CI, breached and skipped guardrails, the
-  RAGAS status, the compared runs, manifests and question-set hash, and the compute cost (summed sample
+  RAGAS status, the number of samples left out per RAGAS metric
+  (`ragas_coverage`), the compared runs, manifests and question-set hash, and the compute cost (summed sample
   seconds, estimated USD, optional GPU hours and wall time — sample seconds
   overlap under concurrency and leave out indexing, so pass `--wall-hours`
   for the elapsed run time).
@@ -396,24 +399,50 @@ added afterwards for the runs that matter, without regenerating answers:
    (faithfulness + answer correctness per sample; contexts are rebuilt from
    the corpus — whole documents when the run stored no chunk index, which
    overstates faithfulness, so rescore baseline and candidate the same way).
+   Run the same command again to retry scores the judge failed on: only the
+   missing scores are judged, recorded ones are never judged again or
+   replaced. The retry is refused (exit code 1, entry unchanged) when the
+   judge or the chunking differs from the recorded one. Sidecars without
+   `per_sample` rows (older format) are left alone; rescore those with
+   `--out-name` into a new file.
 2. `compare` picks the sidecar up automatically (`<run dir>/ragas_rescore.json`
-   next to `configs/`). Only a **complete** sidecar is merged; a partial one
-   (missing rows, unrescorable samples, samples the judge failed to score,
-   an error entry) is ignored with a warning, so a comparison never mixes
-   RAGAS and fallback rows. Rows are checked against the run's samples
-   (question + reference answer); a sidecar of another run is an error. The
-   report lists the sidecar status per run (`merged` / `partial` / `absent`).
+   next to `configs/`) and decides **per metric** whether it is used:
+   - A RAGAS metric is used when at least **95 %** of the judgeable samples
+     have a score for it in **both** runs (`MIN_RAGAS_COVERAGE`, a constant).
+     It is then compared on the samples scored in both. The same rule applies
+     to scores from in-run RAGAS.
+   - Every non-empty answer is judgeable. A judge failure, a missing row and
+     a sample without rebuildable context count as missing. A pair with an
+     empty, unscored answer in either run is not judgeable and is counted
+     separately (`empty`).
+   - Below the threshold the metric is not used: the primary metric falls
+     back, a guardrail is skipped, and the report says why. The other RAGAS
+     metric is not affected.
+   - The report and `ragas_coverage` in `comparison.json` give the judgeable,
+     scored and left-out samples per metric. With 5 % left out, look at
+     *which* answers are missing when a verdict is close: judge failures need
+     not be random.
+
+   A sidecar metric must also cover 95 % of its own run to be merged; it then
+   replaces the in-run scores of that metric on every sample, so within a run
+   one metric never mixes two judges. Rows are checked against the run's
+   samples (question + reference answer); a sidecar of another run is an
+   error. The report lists the sidecar status per run (`merged` = at least
+   one metric merged, `partial` = none, `absent`).
    The sidecar records its judge (`EVAL_CRITIC_LLM` / `EVAL_CRITIC_EMBEDDING`
-   at rescore time): runs rescored by different judges are refused, and a
-   sidecar without the record (written before it existed) leaves the
+   at rescore time): runs whose rescores of the same metric
+   come from different judges are refused, and a sidecar without the record (written before it existed) leaves the
    comparison `unverified`, so no verdict is recorded — rescore again.
 3. The verdict record then reports RAGAS as:
-   - `pending` — no RAGAS metric in the comparison yet;
+   - `pending` — no RAGAS metric in the comparison yet (also when only one
+     run is rescored), or `answer_correctness` is below the coverage
+     threshold, so the verdict rests on the fallback metric;
    - `confirmed` — RAGAS is scored and does not overturn the verdict the
      other metrics give;
    - `vetoed` — the change would be accepted on the non-RAGAS metrics, but
      RAGAS (answer correctness as primary, or the faithfulness guardrail)
-     turns the acceptance into a reject or inconclusive.
+     turns the acceptance into a reject or inconclusive. A faithfulness
+     breach vetoes even while `answer_correctness` is still `pending`.
 
 ### Capability reference
 
