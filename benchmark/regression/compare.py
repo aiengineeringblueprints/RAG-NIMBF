@@ -13,6 +13,7 @@ from benchmark.regression.criteria import RegressionCriteria, as_criteria
 from benchmark.regression.metrics import (
     LOWER_IS_BETTER,
     RAGAS_METRICS,
+    coverage_threshold,
     covers,
     is_judgeable,
     sample_metrics,
@@ -113,10 +114,18 @@ def _ragas_coverage(
 ) -> dict[str, Any] | None:
     """How many judgeable samples have a ``name`` score in both runs.
 
-    ``None`` when neither run scored the metric. Scores a rescore sidecar did
-    not get merged for (``ragas_scores_unused``) count here, so the gap is
-    reported, but a metric resting on them is not used.
+    ``None`` when neither run attempted the metric; attempted without a single
+    score is a gap like any other. Scores a rescore sidecar did not get merged
+    for (``ragas_scores_unused``) count here, so the gap is reported, but a
+    metric resting on them is not used. A pair with an empty answer in either
+    run is not judgeable, whether or not a judge scored it (in-run RAGAS does).
     """
+    if not any(
+        name in (result.get(field) or {})
+        for result in (*base.values(), *cand.values())
+        for field in ("ragas_scores", "ragas_scores_unused")
+    ):
+        return None
 
     def score(result: Mapping[str, Any]) -> tuple[Any, bool]:
         value = sample_metrics(result)[name]
@@ -130,16 +139,13 @@ def _ragas_coverage(
     for key, base_result in base.items():
         (b, b_unused), (c, c_unused) = score(base_result), score(cand[key])
         unmerged |= b_unused or c_unused
-        # In-run RAGAS also scores empty answers; those pairs stay comparable.
-        if (b is None and not is_judgeable(base_result)) or (c is None and not is_judgeable(cand[key])):
+        if not (is_judgeable(base_result) and is_judgeable(cand[key])):
             empty += 1
             continue
         judgeable += 1
         scored_base += b is not None
         scored_cand += c is not None
         scored += b is not None and c is not None
-    if not scored_base and not scored_cand:
-        return None
     return {
         "judgeable": judgeable,
         "scored": scored,
@@ -163,8 +169,8 @@ def gap_reason(name: str, coverage: Mapping[str, Mapping[str, Any]]) -> str:
         )
     shared = f"scored in both runs for {info['scored']} of {info['judgeable']} judgeable samples"
     if covers(info["scored"], info["judgeable"]):
-        return f"{shared}, but the rescore of one run covers less than 95 % of its own answers"
-    return f"{shared}, below 95 %"
+        return f"{shared}, but the rescore of one run covers less than {coverage_threshold()} of its own answers"
+    return f"{shared}, below {coverage_threshold()}"
 
 
 def decide(
@@ -264,7 +270,8 @@ def compare_runs(
     samples both runs scored: mean delta (candidate - baseline), paired
     cluster-bootstrap 95% CI, and an exact per-question sign test (McNemar)
     for 0/1 metrics. A RAGAS metric is used only when both runs scored at
-    least 95 % of the judgeable samples (``ragas_coverage``).
+    least 95 % of the judgeable samples (``ragas_coverage``); pairs with an
+    empty answer in either run are not judgeable and stay out of it.
     """
     criteria = as_criteria(criteria)
     base_keys, cand_keys = sample_keys(baseline), sample_keys(candidate)
@@ -301,6 +308,7 @@ def compare_runs(
         for name in sorted(RAGAS_METRICS)
         if (info := _ragas_coverage(base_results, cand_results, name)) is not None
     }
+    judgeable = {key for key in base_keys if is_judgeable(base_results[key]) and is_judgeable(cand_results[key])}
     metrics: dict[str, dict[str, Any]] = {}
     for name in names:
         if name in coverage and not coverage[name]["used"]:
@@ -311,6 +319,7 @@ def compare_runs(
             (base[key][name], cand[key][name], key[0])
             for key in base_keys
             if base[key].get(name) is not None and cand[key].get(name) is not None
+            and (name not in RAGAS_METRICS or key in judgeable)
         ]
         if triples:
             metrics[name] = _metric_comparison(Paired.from_triples(triples), criteria)

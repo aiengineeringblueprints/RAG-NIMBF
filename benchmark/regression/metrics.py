@@ -74,6 +74,11 @@ def is_judgeable(result: Mapping[str, Any]) -> bool:
     return classify_answer(result.get("answer")) != "empty"
 
 
+def coverage_threshold() -> str:
+    """``MIN_RAGAS_COVERAGE`` as reports and reasons word it."""
+    return f"{100 * MIN_RAGAS_COVERAGE:g} %"
+
+
 def covers(scored: int, judgeable: int) -> bool:
     """Whether ``scored`` of ``judgeable`` samples reach the RAGAS threshold."""
     return judgeable > 0 and scored / judgeable >= MIN_RAGAS_COVERAGE

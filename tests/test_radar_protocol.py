@@ -56,6 +56,7 @@ from test_regression_benchmark import (
 )
 
 from benchmark.regression import compare_runs, main, merge_rescore
+from benchmark.regression.metrics import RAGAS_METRICS
 
 N = 40  # 38 of 40 is exactly the 95 % coverage threshold
 
@@ -444,6 +445,133 @@ def test_in_run_scores_are_held_to_the_same_threshold():
 
     assert accepted["verdict"]["primary"] == "answer_correctness"
     assert dropped["verdict"]["primary"] == "bert_score_f1"
+
+
+def _with_in_run(results, scores):
+    return [{**r, "ragas_scores": dict(scores)} for r in results]
+
+
+IN_RUN_JUDGE = {k: BASE_CONFIG[k] for k in ("eval_critic_llm", "eval_critic_embedding")}
+
+
+def test_rescored_metric_is_not_compared_with_in_run_scores_of_another_judge(tmp_path, capsys):
+    """The candidate's sidecar missed the threshold, so its in-run scores stayed."""
+    base_results = _with_in_run(_bert_run(0.8), BASE)
+    cand_results = _with_in_run(_bert_run(0.8), GOOD)
+    baseline = _write_rescored_run(tmp_path / "base", base_results, BASE)
+    candidate = _write_rescored_run(tmp_path / "cand", cand_results, rows=_rows_missing(
+        cand_results, GOOD, "answer_correctness", range(5)))
+
+    assert _compare_exit(tmp_path, baseline, candidate) == 1
+    err = capsys.readouterr().err
+    assert "answer_correctness" in err and "in-run" in err
+
+
+def test_rescored_metric_is_compared_with_in_run_scores_of_the_same_judge(tmp_path):
+    # Same model, written without the default provider prefix.
+    judge = {**IN_RUN_JUDGE, "eval_critic_embedding": "nomic-embed-text:latest"}
+    baseline = _write_rescored_run(tmp_path / "base", _with_in_run(_bert_run(0.8), BASE))
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.8), GOOD, evaluator=judge)
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    assert report["config_check"]["status"] == "ok"
+    assert report["comparisons"]["baseline"]["verdict"]["primary"] == "answer_correctness"
+
+
+def test_in_run_scores_without_a_recorded_judge_leave_a_rescore_unverified(tmp_path):
+    config = {k: v for k, v in BASE_CONFIG.items() if k not in IN_RUN_JUDGE}
+    baseline = _write_rescored_run(
+        tmp_path / "base", _with_in_run(_bert_run(0.8), BASE), run_config=config)
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.8), GOOD, run_config=config)
+
+    check = _compare(tmp_path, baseline, candidate)["config_check"]
+
+    assert check["status"] == "unverified"
+    assert "baseline: in-run judge" in check["missing"]
+
+
+def test_in_run_comparison_is_not_affected_by_the_rescore_judge_check(tmp_path):
+    config = {k: v for k, v in BASE_CONFIG.items() if k not in IN_RUN_JUDGE}
+    baseline = _write_rescored_run(
+        tmp_path / "base", _with_in_run(_bert_run(0.8), BASE), run_config=config)
+    candidate = _write_rescored_run(
+        tmp_path / "cand", _with_in_run(_bert_run(0.8), GOOD), run_config=config)
+
+    report = _compare(tmp_path, baseline, candidate)
+
+    assert report["config_check"]["status"] == "ok"
+    assert report["comparisons"]["baseline"]["verdict"]["primary"] == "answer_correctness"
+
+
+def test_reference_judges_do_not_matter_when_the_candidate_has_no_score(tmp_path):
+    baseline = _write_rescored_run(tmp_path / "base", _with_in_run(_bert_run(0.5), BASE))
+    best = _write_rescored_run(tmp_path / "best", _bert_run(0.5), BASE)
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(0.7))
+
+    report = _compare(tmp_path, baseline, candidate, best=best)
+
+    assert report["comparisons"]["baseline"]["verdict"]["primary"] == "bert_score_f1"
+
+
+@pytest.mark.parametrize("failure", ["judge", "error entry", "no context"])
+def test_metric_without_any_successful_score_is_reported_with_its_gap(tmp_path, failure):
+    none = {"answer_correctness": None, "faithfulness": None}
+    paths = []
+    for name, bert in (("base", 0.5), ("cand", 0.7)):
+        results = _bert_run(bert)
+        rows = _sidecar_rows(results, none if failure == "judge" else None)
+        if failure == "no context":
+            for row in rows:
+                row["category"] = "no_context"
+        paths.append(_write_rescored_run(tmp_path / name, results, rows=rows))
+        if failure == "error entry":
+            (tmp_path / name / "ragas_rescore.json").write_text(
+                json.dumps({"configs": {"cfg": {"error": "critic down"}}}))
+
+    report = _compare(tmp_path, *paths)
+
+    comparison = report["comparisons"]["baseline"]
+    for metric in RAGAS_METRICS:
+        assert comparison["ragas_coverage"][metric] == {
+            "judgeable": N, "scored": 0, "left_out": N, "empty": 0,
+            "scored_baseline": 0, "scored_candidate": 0, "used": False,
+        }
+    assert any("answer_correctness not scored in both runs: baseline 0, candidate 0 of 40" in r
+               for r in comparison["verdict"]["reasons"])
+    if failure == "error entry":
+        assert "critic down" in report["ragas_rescore"]["candidate"]["reason"]
+    record = build_verdict_record(report, proposal_id="p", stage="screen")
+    record_verdict(record, tmp_path / "verdicts.json")
+    assert record["ragas"] == "pending"
+
+
+def test_messages_state_the_threshold_constant(tmp_path, monkeypatch):
+    monkeypatch.setattr("benchmark.regression.metrics.MIN_RAGAS_COVERAGE", 0.975)
+
+    report = _compare_with_gaps(tmp_path, "answer_correctness", [], [3, 4])
+
+    assert "below 97.5 %" in report["ragas_rescore"]["candidate"]["reason"]
+    assert any("below 97.5 %" in r for r in report["comparisons"]["baseline"]["verdict"]["reasons"])
+
+
+def test_empty_answers_stay_out_even_when_they_carry_a_score():
+    """In-run RAGAS judges empty answers too."""
+    def run(value):
+        return _with_in_run(_bert_run(0.8), {"answer_correctness": value})
+
+    baseline, candidate = run(0.5), run(0.7)
+    for i in range(10):
+        candidate[i].update(answer="", ragas_scores={"answer_correctness": 0.0})
+
+    comparison = compare_runs(baseline, candidate, criteria=CRITERIA)
+
+    coverage = comparison["ragas_coverage"]["answer_correctness"]
+    assert (coverage["judgeable"], coverage["scored"], coverage["empty"]) == (N - 10, N - 10, 10)
+    assert comparison["metrics"]["answer_correctness"]["n"] == N - 10
+    assert comparison["metrics"]["answer_correctness"]["delta"] == pytest.approx(0.2)
+    # Other metrics keep comparing all pairs.
+    assert comparison["metrics"]["bert_score_f1"]["n"] == N
 
 
 # --------------------------------------------------------------------------
