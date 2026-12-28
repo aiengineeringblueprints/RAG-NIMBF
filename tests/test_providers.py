@@ -1,5 +1,6 @@
 """Tests for benchmark.providers — provider factory and model ID parsing."""
 
+import asyncio
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -275,8 +276,11 @@ class TestTokenCountingChatModel:
         counter = _TokenCountingChatModel(_ToolModel())
         tools = [{"name": "get_retention_policy"}]
 
-        counter.bind_tools(tools).invoke("question")
+        bound = counter.bind_tools(tools, tool_choice="none")
+        bound.invoke("question")
+        asyncio.run(bound.ainvoke("question"))  # the Blueprint's tool loop
 
-        assert sent == [{"tools": tools}]
-        assert counter.input_tokens == 7
-        assert counter.total_tokens == 10
+        assert sent == [{"tools": tools, "tool_choice": "none"}] * 2
+        assert counter.input_tokens == 14
+        assert counter.output_tokens == 6
+        assert counter.total_tokens == 20

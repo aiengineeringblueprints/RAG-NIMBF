@@ -21,7 +21,8 @@ forwards the tools.
 ## Behaviour changes and migration
 MCP host results produced after 2026-12-09 are invalid if an MCP-off config ran
 in the same process before the MCP-on config, which is the order of
-`enterprise_rag_mcp_enabled: [false, true]`. A tool-call count of 0 shows it.
+`enterprise_rag_mcp_enabled: [false, true]`. Such runs have 0 tool calls; a 0
+alone is no proof, since a model may choose no tool, so check the run order.
 The host run `transfer-multihop-mcp-d-host2` (2026-12-08) is older and not
 affected. Agentic runs through the internal `mcp` adapter do not use the
 wrapper.
