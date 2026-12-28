@@ -386,9 +386,11 @@ reranker (`tests/test_reranker_pilot.py` asserts it):
 
   The go/no-go answer for #23 is the best arm's verdict plus its
   `reranker_seconds_mean` against the latency guardrail.
-- **Result (2026-12-28)**: Qwen3-Reranker-0.6B accepted on `answer_correctness`,
-  about 1.4 s of reranking per question; go/no-go open. Numbers and the judge
-  drift caveat: `changes/2026-12-28-reranker-pilot-results.md`.
+- **Result (2026-12-28)**: all arms `inconclusive`. Qwen3-Reranker-0.6B is
+  best (+0.034 `answer_correctness`, +0.026 without judge drift) at about 1.4 s
+  of reranking per question; go/no-go open. See
+  `changes/2026-12-28-reranker-pilot-results.md` and
+  `changes/2026-12-28-compare-judge-drift.md`.
 
 ### Verdict records
 
