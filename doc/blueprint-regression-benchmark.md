@@ -347,8 +347,9 @@ reranker (`tests/test_reranker_pilot.py` asserts it):
   The model is loaded once per run, so the seconds measure scoring, not
   loading.
 - **Run on the Spark** (human step), one run per arm, then compare each
-  against the screening-baseline run as in the funnel above and record a
-  `screen` verdict per arm:
+  against the screening-baseline run as in the funnel above. Record one
+  `screen` verdict for the best arm: `verdicts.json` is keyed by
+  `(proposal_id, stage)`, so a second arm would replace the first.
 
   ```bash
   for arm in minilm bge-v2-m3 qwen3-0.6b mxbai-large-v2; do
@@ -360,6 +361,9 @@ reranker (`tests/test_reranker_pilot.py` asserts it):
 
   The go/no-go answer for #23 is the best arm's verdict plus its
   `reranker_seconds_mean` against the latency guardrail.
+- **Result (2026-12-28)**: Qwen3-Reranker-0.6B accepted on `answer_correctness`,
+  about 1.4 s of reranking per question; go/no-go open. Numbers and the judge
+  drift caveat: `changes/2026-12-28-reranker-pilot-results.md`.
 
 ### Verdict records
 
