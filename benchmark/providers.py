@@ -270,10 +270,15 @@ class _TokenCountingChatModel(BaseChatModel):
         self.output_tokens += _usage_key(usage, "output_tokens", "completion_tokens")
         self.total_tokens += _usage_key(usage, "total_tokens")
 
-    def bind_tools(self, tools: Any, **kwargs: Any) -> "_TokenCountingChatModel":
-        """Delegate tool binding so MCP tool calling keeps working through
-        the wrapper; the bound model is wrapped again, so it keeps counting."""
-        return _TokenCountingChatModel(self._wrapped.bind_tools(tools, **kwargs))
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        """Bind the inner model's tool arguments to this wrapper.
+
+        A chat model's ``bind_tools`` returns a binding whose ``kwargs`` carry
+        the tool schemas. Binding them here keeps counting on this instance
+        and forwards them through ``_generate``; wrapping the binding instead
+        would silently drop the tools.
+        """
+        return self.bind(**self._wrapped.bind_tools(tools, **kwargs).kwargs)
 
 
 def _usage_key(usage: dict, *keys: str) -> int:
