@@ -2,6 +2,10 @@
 
 Date: 2026-12-28
 
+> Superseded verdicts: `compare` now accounts for judge drift
+> ([compare judge drift](2026-12-28-compare-judge-drift.md)). All four arms are
+> `inconclusive`; the tables below are the values before that change.
+
 ## Summary
 
 The four screening rerankers were run against `screening-baseline.yaml` on the

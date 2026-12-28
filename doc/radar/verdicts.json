@@ -15,21 +15,21 @@
         "baseline": "experiments/blueprint-regression/screening-baseline.yaml"
       },
       "question_set_sha256": "98b458f258b12ce3c063b9f4a0f95df7a8049967442d1fd5cd0d1178b585328f",
-      "verdict": "accepted",
+      "verdict": "inconclusive",
       "provisional": false,
       "primary_metric": "answer_correctness",
       "primary_fallback": false,
       "n": 493,
-      "delta": 0.045389672771441264,
+      "delta": 0.03422243651890004,
       "ci95": [
-        0.025467219138904814,
-        0.06598918420846428
+        0.015869840628006223,
+        0.05237793871207619
       ],
       "breached_guardrails": [],
       "skipped_guardrails": [
         "estimated_cost_usd"
       ],
-      "ragas": "confirmed",
+      "ragas": "vetoed",
       "ragas_coverage": {
         "answer_correctness": {
           "judgeable": 500,
@@ -51,7 +51,9 @@
         }
       },
       "reasons": [
-        "answer_correctness improved by 0.0454 (95% CI 0.0255..0.0660)"
+        "answer_correctness improved by 0.0342 (95% CI 0.0159..0.0524)",
+        "not robust to judge drift: the verdict is accept as scored, but inconclusive with the drift measured on identical answers subtracted from the changed ones",
+        "answer_correctness gain 0.0258 (95% CI 0.0076..0.0435) not a significant improvement of at least 0.03"
       ],
       "compute_cost": {
         "sample_seconds_total": 209.3311514556408,

@@ -19,6 +19,7 @@ from benchmark.regression import (
     sample_metrics,
     summarize_run,
 )
+from benchmark.regression.report import render_report
 
 
 def _sample(question: str, *, answerable: bool = True, **metadata) -> dict:
@@ -803,3 +804,88 @@ def test_samples_sidecar_results_carry_their_contexts(tmp_path):
 
     assert sample["contexts"] == ["second", "first", "second"]
     assert "context_ids" not in sample
+
+
+def _judged(answers: list[str], correctness: list[float]) -> list[dict]:
+    return [
+        _result(f"j{i}", answer=answer, ragas_scores={"answer_correctness": score})
+        for i, (answer, score) in enumerate(zip(answers, correctness))
+    ]
+
+
+_AC_CRITERIA = {"primary": ["answer_correctness"], "min_improvement": 0.03, "n_boot": 500}
+
+
+def test_identical_answers_share_one_judgment():
+    answers = ["Restart it."] * 10
+    report = compare_runs(
+        _judged(answers, [0.50] * 10), _judged(answers, [0.55] * 10), criteria=_AC_CRITERIA
+    )
+
+    assert report["metrics"]["answer_correctness"]["delta"] == 0.0
+    assert report["judge_drift"]["answer_correctness"] == {"identical": 10, "drift": pytest.approx(0.05)}
+    assert report["verdict"]["decision"] == "inconclusive"
+
+
+def test_accept_needs_to_survive_the_judge_drift():
+    # Six answers unchanged and scored 0.10 higher in the candidate session,
+    # four changed ones scored 0.19 higher: +0.076 as scored, +0.036 corrected.
+    old = ["same"] * 6 + ["old"] * 4
+    new = ["same"] * 6 + ["new"] * 4
+    report = compare_runs(
+        _judged(old, [0.40] * 10),
+        _judged(new, [0.50] * 6 + [0.59] * 4),
+        criteria=_AC_CRITERIA,
+    )
+
+    entry = report["metrics"]["answer_correctness"]
+    assert entry["delta"] == pytest.approx(0.076)
+    assert entry["drift_corrected"]["delta"] == pytest.approx(0.036)
+    assert report["verdict"]["decision"] == "accept"
+
+
+def test_accept_that_rests_on_the_judge_drift_is_inconclusive():
+    old = ["same"] * 6 + ["old"] * 4
+    new = ["same"] * 6 + ["new"] * 4
+    report = compare_runs(
+        _judged(old, [0.40] * 10),
+        _judged(new, [0.55] * 6 + [0.59] * 4),
+        criteria=_AC_CRITERIA,
+    )
+
+    assert report["metrics"]["answer_correctness"]["delta"] == pytest.approx(0.076)
+    assert report["verdict"]["decision"] == "inconclusive"
+    assert any("judge drift" in reason for reason in report["verdict"]["reasons"])
+
+
+def test_faithfulness_shares_a_judgment_only_on_the_same_contexts():
+    def run(contexts: list[str], score: float) -> list[dict]:
+        return [
+            _result(f"j{i}", contexts=[context], ragas_scores={"faithfulness": score})
+            for i, context in enumerate(contexts)
+        ]
+
+    report = compare_runs(
+        run(["a"] * 10, 0.5),
+        run(["a"] * 4 + ["b"] * 6, 0.6),
+        criteria={"primary": ["faithfulness"], "n_boot": 500},
+    )
+
+    assert report["judge_drift"]["faithfulness"]["identical"] == 4
+    assert report["metrics"]["faithfulness"]["delta"] == pytest.approx(0.06)
+
+
+def test_report_shows_the_judge_drift_and_the_corrected_delta():
+    old = ["same"] * 6 + ["old"] * 4
+    new = ["same"] * 6 + ["new"] * 4
+    comparison = compare_runs(
+        _judged(old, [0.40] * 10),
+        _judged(new, [0.55] * 6 + [0.59] * 4),
+        criteria=_AC_CRITERIA,
+    )
+    report = render_report({
+        "split": "dev", "runs": {}, "summaries": {}, "comparisons": {"baseline": comparison},
+    })
+
+    assert "`answer_correctness`: 6 pairs with identical judge input, scored +0.1500 apart" in report
+    assert "delta without drift +0.0160" in report
