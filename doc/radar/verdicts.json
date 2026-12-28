@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "verdicts": [
+    {
+      "proposal_id": "arxiv-2609.38473",
+      "radar_gap": null,
+      "stage": "screen",
+      "split": "dev",
+      "date": "2026-12-28",
+      "against": "baseline",
+      "baseline_run": "results/run-reranker-pilot-baseline/configs/recursive_cs1000_co200_nomic-embed-text_latest_qwen3.8-27b_concise_k12_temp0.json",
+      "candidate_run": "results/run-reranker-pilot-reranker-qwen3-0.6b/configs/recursive_cs1000_co200_nomic-embed-text_latest_qwen3.8-27b_concise_rerank-huggingface_Qwen_Qwen3-Reranker-0.6B@e61197ed45024b0ed8a2d74b80b4d909f1255473_k50_temp0.json",
+      "manifests": {
+        "candidate": "experiments/blueprint-regression/screening-reranker-qwen3-0.6b.yaml",
+        "baseline": "experiments/blueprint-regression/screening-baseline.yaml"
+      },
+      "question_set_sha256": "98b458f258b12ce3c063b9f4a0f95df7a8049967442d1fd5cd0d1178b585328f",
+      "verdict": "accepted",
+      "provisional": false,
+      "primary_metric": "answer_correctness",
+      "primary_fallback": false,
+      "n": 493,
+      "delta": 0.045389672771441264,
+      "ci95": [
+        0.025467219138904814,
+        0.06598918420846428
+      ],
+      "breached_guardrails": [],
+      "skipped_guardrails": [
+        "estimated_cost_usd"
+      ],
+      "ragas": "confirmed",
+      "ragas_coverage": {
+        "answer_correctness": {
+          "judgeable": 500,
+          "scored": 493,
+          "left_out": 7,
+          "empty": 0,
+          "scored_baseline": 498,
+          "scored_candidate": 495,
+          "used": true
+        },
+        "faithfulness": {
+          "judgeable": 500,
+          "scored": 477,
+          "left_out": 23,
+          "empty": 0,
+          "scored_baseline": 491,
+          "scored_candidate": 485,
+          "used": true
+        }
+      },
+      "reasons": [
+        "answer_correctness improved by 0.0454 (95% CI 0.0255..0.0660)"
+      ],
+      "compute_cost": {
+        "sample_seconds_total": 209.3311514556408,
+        "estimated_cost_usd": null,
+        "gpu_hours": null,
+        "wall_hours": 0.35
+      },
+      "config_check": "ok"
+    }
+  ]
+}
