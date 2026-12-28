@@ -395,6 +395,20 @@ def test_qwen4_candidate_manifest_changes_only_the_generator():
     assert candidate["enterprise_rag_mcp_llm_reasoning_effort"] == "none"
 
 
+def test_reranker_candidate_manifest_changes_only_the_reranker():
+    baseline, candidate = _flat(_manifest("baseline.yaml")), _flat(_manifest("candidate-reranker.yaml"))
+
+    changed = {key for key in baseline.keys() | candidate.keys() if baseline.get(key) != candidate.get(key)}
+
+    # Model, candidate pool and final size are one component (#139).
+    assert changed == {"reranker_models", "reranker_top_k", "retrieval_top_k"}
+    # Equal context budget: the reranker keeps what the baseline retrieves.
+    assert candidate["reranker_top_k"] == baseline["retrieval_top_k"]
+    pilot = _flat(_manifest("screening-reranker-qwen3-0.6b.yaml"))
+    assert candidate["reranker_models"] == pilot["reranker_models"]
+    assert candidate["retrieval_top_k"] == pilot["retrieval_top_k"]
+
+
 def test_criteria_only_name_metrics_the_comparison_produces():
     criteria = yaml.safe_load((REGRESSION_DIR / "criteria.yaml").read_text())
     full = _result("q", answer="x", ragas_scores={"answer_correctness": 1.0, "faithfulness": 1.0},

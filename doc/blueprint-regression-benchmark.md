@@ -395,6 +395,27 @@ reranker (`tests/test_reranker_pilot.py` asserts it):
   `changes/2026-12-28-reranker-pilot-results.md` and
   `changes/2026-12-28-compare-judge-drift.md`.
 
+### Blueprint reranker candidate (#141)
+
+The Blueprint takes the reranker through `chain/reranker.py`
+(`RETRIEVER_RERANKER_MODEL`, `_POOL_SIZE`, `_TOP_K`; off by default). The
+adapter maps the manifest the same way as the internal pipeline:
+`reranker_models` is the model, `retrieval_top_k` the pool and
+`reranker_top_k` the final size. It needs the in-process transport,
+`enterprise_rag_mcp_apply_settings: true` and a Blueprint checkout with the
+reranker (`dev` of `niclashart/Enterprise_RAG_Blueprint`).
+
+- Manifest: `experiments/blueprint-regression/candidate-reranker.yaml`
+  (baseline + Qwen3-Reranker-0.6B, pool 50, final 12).
+- Run `baseline.yaml` and the candidate in the same session: the Blueprint
+  code changed, and judge scores drift between sessions
+  ([Judge drift](#judge-drift)).
+- Per question: `reranker_active`, `reranker_fallback`, `reranker_seconds`,
+  pool and final size. Before comparing, check that every candidate question
+  has `reranker_active: true`; a fallback answers from the retrieval order.
+- Unlike the screening runs, `total_seconds` here includes the reranker, so
+  the latency guardrail sees its cost.
+
 ### Verdict records
 
 ```bash
