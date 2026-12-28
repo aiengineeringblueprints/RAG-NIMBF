@@ -380,7 +380,7 @@ class InProcessTransport:
             if config.reranker_model and not hasattr(retriever, "reranker_settings"):
                 raise ValueError(
                     "This Blueprint checkout has no reranker; update it "
-                    "(feat/reranker) or set reranker_models: [null]"
+                    "(branch dev) or set reranker_models: [null]"
                 )
             # Older Blueprints ignore RETRIEVER_SEARCH_TYPE and would run dense
             # search under a hybrid label.

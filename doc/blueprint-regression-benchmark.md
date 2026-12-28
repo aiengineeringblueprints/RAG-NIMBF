@@ -403,7 +403,7 @@ adapter maps the manifest the same way as the internal pipeline:
 `reranker_models` is the model, `retrieval_top_k` the pool and
 `reranker_top_k` the final size. It needs the in-process transport,
 `enterprise_rag_mcp_apply_settings: true` and a Blueprint checkout with the
-reranker (branch `feat/reranker` until merged).
+reranker (`dev` of `niclashart/Enterprise_RAG_Blueprint`).
 
 - Manifest: `experiments/blueprint-regression/candidate-reranker.yaml`
   (baseline + Qwen3-Reranker-0.6B, pool 50, final 12).

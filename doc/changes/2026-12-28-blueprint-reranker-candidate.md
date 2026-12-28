@@ -18,7 +18,8 @@ reranker pilot (#139): Qwen3-Reranker-0.6B, which raised hit@5 from 0.830 to
   reranker it sends an empty model, overriding a Blueprint `.env`.
 - `experiments/blueprint-regression/candidate-reranker.yaml`: baseline plus the
   reranker component.
-- Blueprint repo (branch `feat/reranker`, separate PR): optional cross-encoder
+- Blueprint repo (merged into `dev`; further work happens in the fork
+  `niclashart/Enterprise_RAG_Blueprint`, see `AGENTS.md`): optional cross-encoder
   after similarity or hybrid search, default off.
 
 ## Behaviour changes and migration
