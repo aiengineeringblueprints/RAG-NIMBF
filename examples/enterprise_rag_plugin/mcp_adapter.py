@@ -48,6 +48,7 @@ from benchmark.adapters.components import ComponentBundle
 from benchmark.answer_match import make_decline_judge, score_answer
 from benchmark.costing import estimate_cost_usd
 from benchmark.providers import parse_model_id
+from benchmark.reranker import parse_reranker_model
 from benchmark.mcp_host import (
     McpHostEvent,
     aggregate_by_category,
@@ -232,8 +233,13 @@ def blueprint_settings_env(config: Any) -> dict[str, str]:
         "OLLAMA_BASE_URL": config.embedding_base_url(),
         # Sent as Bearer by the Blueprint; empty means no auth header.
         "OLLAMA_API_KEY": config.embedding_api_key() or "",
-        "RETRIEVER_TOP_K": str(config.retrieval_top_k),
+        # With a reranker, retrieval_top_k is its pool and the generator gets
+        # reranker_top_k documents.
+        "RETRIEVER_TOP_K": str(
+            config.reranker_top_k if config.reranker_model else config.retrieval_top_k
+        ),
         **_retrieval_env(config),
+        **_reranker_env(config),
         "DISABLE_QUERY_REFINEMENT": _disabled_flag(config.enterprise_rag_mcp_query_refinement),
         "DISABLE_GUARDRAILS": _disabled_flag(config.enterprise_rag_mcp_guardrails),
     }
@@ -260,6 +266,39 @@ def _retrieval_env(config: Any) -> dict[str, str]:
         # Empty overrides a value from the Blueprint .env with its default.
         env["RETRIEVER_HYBRID_FETCH_K"] = "" if fetch_k is None else str(fetch_k)
     return env
+
+
+def _reranker_env(config: Any) -> dict[str, str]:
+    """Blueprint reranker settings (chain/reranker.py)."""
+    if not config.reranker_model:
+        # Empty overrides a reranker from the Blueprint .env.
+        return {"RETRIEVER_RERANKER_MODEL": ""}
+    provider, model = parse_reranker_model(config.reranker_model)
+    if provider != "huggingface":
+        raise ValueError(
+            f"The Blueprint reranks with huggingface cross-encoders only, got {provider!r}"
+        )
+    return {
+        "RETRIEVER_RERANKER_MODEL": model,
+        "RETRIEVER_RERANKER_POOL_SIZE": str(config.retrieval_top_k),
+        "RETRIEVER_RERANKER_TOP_K": str(config.reranker_top_k),
+    }
+
+
+def _reranker_report(report: Any) -> dict[str, Any]:
+    """Per-sample diagnostics from the ``reranker`` field of a Blueprint response."""
+    if not isinstance(report, dict):
+        return {"reranker_active": False, "reranker_fallback": False}
+    fallback = bool(report.get("fallback"))
+    diagnostics = {
+        "reranker_active": not fallback,
+        "reranker_fallback": fallback,
+        "reranker_pool_size": report.get("pool_size"),
+        "reranker_final_size": report.get("final_size"),
+    }
+    if not fallback:
+        diagnostics["reranker_seconds"] = report.get("seconds")
+    return diagnostics
 
 
 @contextlib.contextmanager
@@ -337,6 +376,12 @@ class InProcessTransport:
                 )
             import retriever  # Blueprint chain/retriever.py
 
+            # Older Blueprints ignore RETRIEVER_RERANKER_MODEL.
+            if config.reranker_model and not hasattr(retriever, "reranker_settings"):
+                raise ValueError(
+                    "This Blueprint checkout has no reranker; update it "
+                    "(feat/reranker) or set reranker_models: [null]"
+                )
             # Older Blueprints ignore RETRIEVER_SEARCH_TYPE and would run dense
             # search under a hybrid label.
             if config.retrieval_strategy == "hybrid" and not hasattr(
@@ -582,6 +627,14 @@ class EnterpriseRagMcpAdapter:
                 "transport, enterprise_rag_mcp_enabled: false and "
                 "enterprise_rag_mcp_apply_settings: true"
             )
+        if config.reranker_model and (
+            config.enterprise_rag_mcp_transport != "inprocess"
+            or not config.enterprise_rag_mcp_apply_settings
+        ):
+            raise ValueError(
+                "reranker_models needs the in-process transport and "
+                "enterprise_rag_mcp_apply_settings: true"
+            )
         if config.enterprise_rag_mcp_apply_settings:
             blueprint_settings_env(config)  # fail before indexing, not per sample
         if index and not config.enterprise_rag_mcp_apply_settings:
@@ -665,6 +718,8 @@ class EnterpriseRagMcpAdapter:
         contexts, metadata = _evidence(list(body.get("relevant_documents") or []), sources)
         answer = str(body.get("result") or "")
         diagnostics: dict[str, Any] = {"use_mcp": use_mcp, **_answer_labels(sample, answer, self._judge)}
+        if config.reranker_model:
+            diagnostics.update(_reranker_report(body.get("reranker")))
         # MCP path: the Blueprint reports usage on its trace. Legacy path:
         # usage counted at the load_llm_model chokepoint in-process (#71);
         # on HTTP transports it stays 0 (comment cites #48).

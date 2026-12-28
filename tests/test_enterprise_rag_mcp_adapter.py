@@ -54,6 +54,8 @@ def _config(**overrides):
         retrieval_strategy="similarity",
         retrieval_hybrid_alpha=0.5,
         retrieval_fetch_k=None,
+        reranker_model=None,
+        reranker_top_k=3,
         generation_temperature=0.0,
     )
     urls = {
@@ -650,6 +652,8 @@ def test_ollama_llm_settings_map_to_blueprint_environment():
         "OLLAMA_API_KEY": "",
         "RETRIEVER_TOP_K": "7",
         "RETRIEVER_SEARCH_TYPE": "similarity",
+        # Empty switches off a reranker set in the Blueprint .env.
+        "RETRIEVER_RERANKER_MODEL": "",
         "DISABLE_QUERY_REFINEMENT": "false",
         "DISABLE_GUARDRAILS": "false",
     }
@@ -983,3 +987,65 @@ def test_adapter_is_registered():
     from benchmark.adapters import RAG_ADAPTER_REGISTRY
 
     assert "enterprise_rag_mcp" in RAG_ADAPTER_REGISTRY
+
+
+RERANKER = "huggingface:Qwen/Qwen3-Reranker-0.6B@e61197e"
+
+
+def test_reranker_maps_to_a_candidate_pool_and_a_final_size():
+    env = mcp_adapter.blueprint_settings_env(
+        _config(reranker_model=RERANKER, retrieval_top_k=50, reranker_top_k=12)
+    )
+
+    assert env["RETRIEVER_RERANKER_MODEL"] == "Qwen/Qwen3-Reranker-0.6B@e61197e"
+    assert env["RETRIEVER_RERANKER_POOL_SIZE"] == "50"
+    assert env["RETRIEVER_RERANKER_TOP_K"] == "12"
+    # The generator gets the final size, not the pool.
+    assert env["RETRIEVER_TOP_K"] == "12"
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({"reranker_model": "llm:some-model", "enterprise_rag_mcp_apply_settings": True}, "huggingface"),
+        ({"reranker_model": RERANKER}, "enterprise_rag_mcp_apply_settings"),
+    ],
+)
+def test_reranker_the_blueprint_would_not_run_fails_before_the_run(overrides, message):
+    adapter = EnterpriseRagMcpAdapter(_config(**overrides), transport=FakeTransport(), identity_secret=SECRET)
+
+    with pytest.raises(ValueError, match=message):
+        adapter.prepare(adapter.config, data=[])
+
+
+def _reranked_answer(reranker_field):
+    body = _blueprint_body([])
+    if reranker_field is not None:
+        body["reranker"] = reranker_field
+    adapter, _ = _adapter(TransportResponse(200, body), reranker_model=None)
+    adapter.config.reranker_model = RERANKER
+    return adapter.answer({"question": "How long?"}, adapter.config).diagnostics
+
+
+def test_reranker_report_of_the_blueprint_becomes_sample_diagnostics():
+    diagnostics = _reranked_answer(
+        {"model": "Qwen/Qwen3-Reranker-0.6B", "pool_size": 50, "final_size": 12,
+         "seconds": 1.25, "fallback": False}
+    )
+
+    assert diagnostics["reranker_active"] is True
+    assert diagnostics["reranker_fallback"] is False
+    assert diagnostics["reranker_seconds"] == 1.25
+    assert (diagnostics["reranker_pool_size"], diagnostics["reranker_final_size"]) == (50, 12)
+
+
+def test_missing_or_failed_reranking_is_not_reported_as_active():
+    assert _reranked_answer(None)["reranker_active"] is False
+
+    fallback = _reranked_answer(
+        {"model": "m", "pool_size": 50, "final_size": 12, "seconds": 0.0, "fallback": True}
+    )
+    assert fallback["reranker_active"] is False
+    assert fallback["reranker_fallback"] is True
+    # A fallback took no scoring time worth reporting as reranker latency.
+    assert "reranker_seconds" not in fallback
