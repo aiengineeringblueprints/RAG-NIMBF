@@ -377,6 +377,11 @@ in the manifest (the shipped ones do) or remove them from `.env`.
   `progress.json` as an unfinished entry.
   Fixed-mode MCP, HTTP and internal configs keep their keys. Bump the version
   whenever an adapter change makes agentic samples incomparable.
+- **MCP host runs with 0 tool calls** (`enterprise_rag_mcp`): between
+  2026-12-09 and the fix of 2026-12-28, an MCP-on config that ran after an
+  MCP-off config in the same process sent no tools to the model and answered
+  like plain RAG. Re-run host results from that window whose tool-call count is
+  0 (see `changes/2026-12-28-mcp-tools-dropped-by-usage-wrapper.md`).
 - **Span metrics in agentic runs** are averaged over questions that have
   contexts only, so with few such questions they read too high (pre-existing
   behaviour of the gold-doc metrics).
