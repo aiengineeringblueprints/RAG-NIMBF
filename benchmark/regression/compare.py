@@ -180,7 +180,8 @@ def _identical_input(
 
     Question and reference answer are equal for every pair (the sample key).
     ``faithfulness`` also judges the retrieved contexts, so it needs them
-    recorded and equal.
+    recorded and equal. An empty list is not evidence of that: a run without
+    stored contexts is rescored on contexts rebuilt from the corpus.
     """
     if base.get("answer") != cand.get("answer"):
         return False

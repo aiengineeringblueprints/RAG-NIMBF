@@ -27,7 +27,7 @@ The Qwen3 screening record in `doc/radar/verdicts.json` changed from
 `accepted` to `inconclusive`.
 
 ## Verification
-Five tests in `tests/test_regression_benchmark.py` (shared judgment, accept
+Six tests in `tests/test_regression_benchmark.py` (shared judgment, accept
 with and without drift, faithfulness contexts, report). The fixtures in
 `tests/test_radar_protocol.py` gave baseline and candidate the same answer with
 different scores; the candidate now answers differently.
@@ -48,6 +48,9 @@ drift -0.002, so its earlier faithfulness gain of +0.068 was the judge.
 ## Follow-ups
 - A candidate with no identical pair (e.g. another generator) has no drift
   estimate and no protection.
+- Sharing works on pairs scored in both runs. A judgment missing on one side
+  is not taken from the other, so it still counts against coverage, and a
+  metric below the threshold reports no drift.
 - One drift value is assumed for changed and unchanged answers.
 - `faithfulness` has no drift estimate for MiniLM, bge and Qwen3: a reranker
   changes the context set of every question. Their faithfulness deltas

@@ -889,3 +889,11 @@ def test_report_shows_the_judge_drift_and_the_corrected_delta():
 
     assert "`answer_correctness`: 6 pairs with identical judge input, scored +0.1500 apart" in report
     assert "delta without drift +0.0160" in report
+
+
+def test_empty_contexts_do_not_make_faithfulness_inputs_identical():
+    # Runs without stored contexts are judged on contexts rebuilt from the corpus.
+    run = [_result(f"j{i}", contexts=[], ragas_scores={"faithfulness": 0.5}) for i in range(10)]
+    report = compare_runs(run, run, criteria={"primary": ["faithfulness"], "n_boot": 500})
+
+    assert report["judge_drift"]["faithfulness"] == {"identical": 0, "drift": None}

@@ -231,13 +231,16 @@ The judge model is pinned by name only, and its scores shift between judging
 sessions: in the reranker pilot the same question, reference and answer scored
 up to 0.026 higher in `answer_correctness` in a later session, close to
 `min_improvement`. The bootstrap CI does not cover such a shift of a whole run.
-`compare` therefore handles each RAGAS metric as follows (in-run and rescored
-scores alike):
+`compare` therefore handles each RAGAS metric it uses as follows (in-run and
+rescored scores alike). It works on the pairs scored in both runs: the coverage
+threshold applies first, a score missing on one side is not filled from the
+other, and a metric below the threshold has no drift estimate.
 
 - A pair with identical judge input gets **one judgment**: the reference run's
   score counts for both, so its delta is zero. Identical means the same answer
   for `answer_correctness`, and the same answer and recorded contexts for
-  `faithfulness` (question and reference are equal for every pair).
+  `faithfulness` (question and reference are equal for every pair). Pairs
+  without recorded contexts never count as identical for `faithfulness`.
 - The mean difference the judge gave these identical pairs is the measured
   drift (`judge_drift` in `comparison.json`: `identical`, `drift`).
 - The drift is then also subtracted from the other pairs
