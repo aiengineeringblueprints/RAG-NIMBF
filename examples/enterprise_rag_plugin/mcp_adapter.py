@@ -405,6 +405,12 @@ class InProcessTransport:
             else install_legacy_usage_patch()
         )
 
+    def load_reranker(self, model: str) -> None:
+        """Load the cross-encoder now, so a broken one fails before the run."""
+        import retriever  # Blueprint chain/retriever.py
+
+        retriever.load_model(model)
+
     def post(self, payload: dict[str, Any], headers: dict[str, str]) -> TransportResponse:
         response = self._client.post("/call_llm", json=payload, headers=headers)
         return TransportResponse(response.status_code, _json_body(response.content))
@@ -635,8 +641,20 @@ class EnterpriseRagMcpAdapter:
                 "reranker_models needs the in-process transport and "
                 "enterprise_rag_mcp_apply_settings: true"
             )
+        if (
+            config.reranker_model
+            and config.enterprise_rag_mcp_enabled
+            and config.enterprise_rag_mcp_retrieval != "context"
+        ):
+            raise ValueError(
+                "reranker_models needs retrieval on every question; set "
+                "enterprise_rag_mcp_retrieval: context"
+            )
         if config.enterprise_rag_mcp_apply_settings:
-            blueprint_settings_env(config)  # fail before indexing, not per sample
+            env = blueprint_settings_env(config)  # fail before indexing, not per sample
+            load_reranker = getattr(self._transport, "load_reranker", None)
+            if config.reranker_model and load_reranker:
+                load_reranker(env["RETRIEVER_RERANKER_MODEL"])
         if index and not config.enterprise_rag_mcp_apply_settings:
             blueprint_model = os.environ.get("EMBEDDING_MODEL") or BLUEPRINT_EMBEDDING_MODEL
             if _ollama_model(config.embedding_model) != _ollama_model(blueprint_model):

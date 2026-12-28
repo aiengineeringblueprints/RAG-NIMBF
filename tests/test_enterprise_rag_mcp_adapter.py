@@ -1049,3 +1049,31 @@ def test_missing_or_failed_reranking_is_not_reported_as_active():
     assert fallback["reranker_fallback"] is True
     # A fallback took no scoring time worth reporting as reranker latency.
     assert "reranker_seconds" not in fallback
+
+
+def test_unloadable_reranker_model_fails_in_prepare():
+    class _Transport(FakeTransport):
+        def load_reranker(self, model):
+            raise ValueError(f"Cannot load reranker model {model!r}")
+
+    adapter = EnterpriseRagMcpAdapter(
+        _config(reranker_model=RERANKER, enterprise_rag_mcp_apply_settings=True),
+        transport=_Transport(), identity_secret=SECRET,
+    )
+
+    with pytest.raises(ValueError, match="Cannot load reranker model 'Qwen/Qwen3-Reranker-0.6B@e61197e'"):
+        adapter.prepare(adapter.config, data=[])
+
+
+@pytest.mark.parametrize("retrieval", ["none", "tool"])
+def test_reranker_needs_retrieval_on_every_question(retrieval):
+    adapter = EnterpriseRagMcpAdapter(
+        _config(
+            reranker_model=RERANKER, enterprise_rag_mcp_apply_settings=True,
+            enterprise_rag_mcp_enabled=True, enterprise_rag_mcp_retrieval=retrieval,
+        ),
+        transport=FakeTransport(), identity_secret=SECRET,
+    )
+
+    with pytest.raises(ValueError, match="enterprise_rag_mcp_retrieval: context"):
+        adapter.prepare(adapter.config, data=[])
