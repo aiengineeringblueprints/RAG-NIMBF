@@ -28,6 +28,25 @@ def _coverage_lines(coverage: Mapping[str, Mapping[str, Any]]) -> list[str]:
     return [*lines, ""]
 
 
+def _drift_lines(comparison: Mapping[str, Any]) -> list[str]:
+    drift = comparison.get("judge_drift") or {}
+    if not drift:
+        return []
+    lines = ["Judge drift:"]
+    for name, info in drift.items():
+        if info["drift"] is None:
+            lines.append(f"- `{name}`: not measured (no pair with identical judge input)")
+            continue
+        corrected = comparison["metrics"][name]["drift_corrected"]
+        low, high = corrected["ci95"]
+        lines.append(
+            f"- `{name}`: {info['identical']} pairs with identical judge input, scored "
+            f"{info['drift']:+.4f} apart (one judgment used); delta without drift "
+            f"{corrected['delta']:+.4f} (95% CI {low:+.4f}..{high:+.4f})"
+        )
+    return [*lines, ""]
+
+
 def render_report(report: Mapping[str, Any]) -> str:
     lines = [f"# Blueprint regression report ({report['split']} split)", ""]
     for name, path in report["runs"].items():
@@ -63,6 +82,7 @@ def render_report(report: Mapping[str, Any]) -> str:
             *[f"- guardrail `{g}` skipped: {gap_reason(g, coverage)}" for g in verdict["skipped_guardrails"]],
             "",
             *_coverage_lines(coverage),
+            *_drift_lines(comparison),
             f"| metric | {ref} | candidate | delta | 95% CI | sign test p | n |",
             "|---|---|---|---|---|---|---|",
         ]

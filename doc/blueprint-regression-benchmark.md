@@ -212,7 +212,8 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
   `min_improvement` (0.03), **and** no guardrail breached.
 - **reject**: CI entirely below 0, or a guardrail breached — the
   improvement does not outweigh the trade-off.
-- **inconclusive**: anything else; keep the reference.
+- **inconclusive**: anything else; keep the reference. Also when the
+  decision changes once the [judge drift](#judge-drift) is subtracted.
 - If the first `primary` metric is missing (RAGAS off, or
   [too few samples scored](#ragas-as-an-optional-closing-criterion)), the verdict uses the
   fallback and says so (`primary_fallback: true`, "(fallback)" in the
@@ -223,6 +224,33 @@ Rescoring without regeneration: the per-sample answers and contexts stay in
   +0.02, `total_seconds` +25 %, cost +25 %. Guardrails whose metric is not
   scored in both runs, or a RAGAS metric below the coverage threshold, are
   skipped and listed in the report with the reason.
+
+### Judge drift
+
+The judge model is pinned by name only, and its scores shift between judging
+sessions: in the reranker pilot the same question, reference and answer scored
+up to 0.026 higher in `answer_correctness` in a later session, close to
+`min_improvement`. The bootstrap CI does not cover such a shift of a whole run.
+`compare` therefore handles each RAGAS metric it uses as follows (in-run and
+rescored scores alike). It works on the pairs scored in both runs: the coverage
+threshold applies first, a score missing on one side is not filled from the
+other, and a metric below the threshold has no drift estimate.
+
+- A pair with identical judge input gets **one judgment**: the reference run's
+  score counts for both, so its delta is zero. Identical means the same answer
+  for `answer_correctness`, and the same answer and recorded contexts for
+  `faithfulness` (question and reference are equal for every pair). Pairs
+  without recorded contexts never count as identical for `faithfulness`.
+- The mean difference the judge gave these identical pairs is the measured
+  drift (`judge_drift` in `comparison.json`: `identical`, `drift`).
+- The drift is then also subtracted from the other pairs
+  (`drift_corrected` per metric). A verdict holds only if it is the same with
+  and without this; otherwise it is `inconclusive` and the reasons say why.
+
+The estimate is as good as the number of identical pairs, which the report
+shows. A candidate that changes every answer (e.g. a new generator) has none:
+the drift is then not measured and nothing protects the verdict from it, so
+rescore such runs in the same session as their reference.
 
 ### Threshold rationale
 
@@ -361,9 +389,11 @@ reranker (`tests/test_reranker_pilot.py` asserts it):
 
   The go/no-go answer for #23 is the best arm's verdict plus its
   `reranker_seconds_mean` against the latency guardrail.
-- **Result (2026-12-28)**: Qwen3-Reranker-0.6B accepted on `answer_correctness`,
-  about 1.4 s of reranking per question; go/no-go open. Numbers and the judge
-  drift caveat: `changes/2026-12-28-reranker-pilot-results.md`.
+- **Result (2026-12-28)**: all arms `inconclusive`. Qwen3-Reranker-0.6B is
+  best (+0.034 `answer_correctness`, +0.026 without judge drift) at about 1.4 s
+  of reranking per question; go/no-go open. See
+  `changes/2026-12-28-reranker-pilot-results.md` and
+  `changes/2026-12-28-compare-judge-drift.md`.
 
 ### Verdict records
 

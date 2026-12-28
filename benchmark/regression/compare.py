@@ -173,6 +173,45 @@ def gap_reason(name: str, coverage: Mapping[str, Mapping[str, Any]]) -> str:
     return f"{shared}, below {coverage_threshold()}"
 
 
+def _identical_input(
+    base: Mapping[str, Any], cand: Mapping[str, Any], name: str
+) -> bool:
+    """Whether the judge of ``name`` saw the same input in both runs.
+
+    Question and reference answer are equal for every pair (the sample key).
+    ``faithfulness`` also judges the retrieved contexts, so it needs them
+    recorded and equal. An empty list is not evidence of that: a run without
+    stored contexts is rescored on contexts rebuilt from the corpus.
+    """
+    if base.get("answer") != cand.get("answer"):
+        return False
+    if name != "faithfulness":
+        return True
+    return bool(base.get("contexts")) and base.get("contexts") == cand.get("contexts")
+
+
+def _require_drift_robust(
+    verdict: dict[str, Any], corrected: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``verdict``, or inconclusive when it does not survive the judge drift."""
+    if corrected["decision"] == verdict["decision"]:
+        return verdict
+    return {
+        **verdict,
+        "decision": "inconclusive",
+        "reasons": [
+            *verdict["reasons"],
+            f"not robust to judge drift: the verdict is {verdict['decision']} as scored, but "
+            f"{corrected['decision']} with the drift measured on identical answers subtracted "
+            "from the changed ones",
+            *(r for r in corrected["reasons"] if r not in verdict["reasons"]),
+        ],
+        "breached_guardrails": sorted(
+            set(verdict["breached_guardrails"]) & set(corrected["breached_guardrails"])
+        ),
+    }
+
+
 def decide(
     metrics: Mapping[str, Mapping[str, Any]],
     criteria: RegressionCriteria,
@@ -272,6 +311,12 @@ def compare_runs(
     for 0/1 metrics. A RAGAS metric is used only when both runs scored at
     least 95 % of the judgeable samples (``ragas_coverage``); pairs with an
     empty answer in either run are not judgeable and stay out of it.
+
+    RAGAS scores drift between judging sessions. A pair with identical judge
+    input gets one judgment (the reference run's score for both), and the mean
+    difference the judge gave such pairs is the run's ``judge_drift``. The
+    verdict holds only if it is the same with and without that drift subtracted
+    from the other pairs.
     """
     criteria = as_criteria(criteria)
     base_keys, cand_keys = sample_keys(baseline), sample_keys(candidate)
@@ -310,23 +355,47 @@ def compare_runs(
     }
     judgeable = {key for key in base_keys if is_judgeable(base_results[key]) and is_judgeable(cand_results[key])}
     metrics: dict[str, dict[str, Any]] = {}
+    corrected: dict[str, dict[str, Any]] = {}
+    judge_drift: dict[str, dict[str, Any]] = {}
     for name in names:
         if name in coverage and not coverage[name]["used"]:
             continue
         # Per-sample metrics differ by category (no retrieval scores on
         # unanswerable questions), so compare on the samples both scored.
-        triples = [
-            (base[key][name], cand[key][name], key[0])
+        keys = [
+            key
             for key in base_keys
             if base[key].get(name) is not None and cand[key].get(name) is not None
             and (name not in RAGAS_METRICS or key in judgeable)
         ]
-        if triples:
-            metrics[name] = _metric_comparison(Paired.from_triples(triples), criteria)
+        if not keys:
+            continue
+        triples = [(base[key][name], cand[key][name], key[0]) for key in keys]
+        if name not in RAGAS_METRICS:
+            metrics[name] = corrected[name] = _metric_comparison(Paired.from_triples(triples), criteria)
+            continue
+        same = [_identical_input(base_results[key], cand_results[key], name) for key in keys]
+        differences = [c - b for (b, c, _), identical in zip(triples, same) if identical]
+        drift = float(np.mean(differences)) if differences else None
+        judge_drift[name] = {"identical": len(differences), "drift": drift}
+        shared = [(b, b if identical else c, q) for (b, c, q), identical in zip(triples, same)]
+        without_drift = [
+            (b, c if identical else c - (drift or 0.0), q)
+            for (b, c, q), identical in zip(shared, same)
+        ]
+        metrics[name] = _metric_comparison(Paired.from_triples(shared), criteria)
+        corrected[name] = _metric_comparison(Paired.from_triples(without_drift), criteria)
+        if drift is not None:
+            metrics[name]["drift_corrected"] = {
+                key: corrected[name][key] for key in ("delta", "ci95")
+            }
 
     return {
         "n": len(base_keys),
         "metrics": metrics,
         "ragas_coverage": coverage,
-        "verdict": decide(metrics, criteria, coverage),
+        "judge_drift": judge_drift,
+        "verdict": _require_drift_robust(
+            decide(metrics, criteria, coverage), decide(corrected, criteria, coverage)
+        ),
     }

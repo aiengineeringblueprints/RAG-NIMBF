@@ -61,8 +61,13 @@ from benchmark.regression.metrics import RAGAS_METRICS
 N = 40  # 38 of 40 is exactly the 95 % coverage threshold
 
 
-def _bert_run(bert: float) -> list[dict]:
-    return [_result(f"q{i}", ground_truth=f"gt{i}", custom_scores={"bert_score_f1": bert})
+# A candidate that answers like the reference cannot score differently: RAGAS
+# gives identical judge inputs one judgment.
+CHANGED = "Reboot the node."
+
+
+def _bert_run(bert: float, answer: str = "Restart the service.") -> list[dict]:
+    return [_result(f"q{i}", answer=answer, ground_truth=f"gt{i}", custom_scores={"bert_score_f1": bert})
             for i in range(N)]
 
 
@@ -113,7 +118,7 @@ def _compare(tmp_path, baseline, candidate, best=None):
 
 
 def test_compare_judges_on_answer_correctness_from_rescore_sidecars(tmp_path):
-    base_results, cand_results = _bert_run(0.8), _bert_run(0.8)
+    base_results, cand_results = _bert_run(0.8), _bert_run(0.8, CHANGED)
     baseline = _write_rescored_run(tmp_path / "base", base_results,
                                    {"answer_correctness": 0.5, "faithfulness": 0.9})
     candidate = _write_rescored_run(tmp_path / "cand", cand_results,
@@ -268,7 +273,7 @@ def _rows_missing(results, scores, metric, indexes):
 
 
 def _compare_with_gaps(tmp_path, metric, base_missing, cand_missing, *, base=BASE, cand=GOOD):
-    base_results, cand_results = _bert_run(0.8), _bert_run(0.8)
+    base_results, cand_results = _bert_run(0.8), _bert_run(0.8, CHANGED)
     baseline = _write_rescored_run(
         tmp_path / "base", base_results, rows=_rows_missing(base_results, base, metric, base_missing))
     candidate = _write_rescored_run(
@@ -557,10 +562,10 @@ def test_messages_state_the_threshold_constant(tmp_path, monkeypatch):
 
 def test_empty_answers_stay_out_even_when_they_carry_a_score():
     """In-run RAGAS judges empty answers too."""
-    def run(value):
-        return _with_in_run(_bert_run(0.8), {"answer_correctness": value})
+    def run(value, answer):
+        return _with_in_run(_bert_run(0.8, answer), {"answer_correctness": value})
 
-    baseline, candidate = run(0.5), run(0.7)
+    baseline, candidate = run(0.5, "Restart the service."), run(0.7, CHANGED)
     for i in range(10):
         candidate[i].update(answer="", ragas_scores={"answer_correctness": 0.0})
 
@@ -584,7 +589,7 @@ from benchmark.regression.verdict import build_verdict_record, record_verdict
 def _record(tmp_path, baseline_bert, candidate_bert, *, base_scores=None, cand_scores=None,
             stage="screen", **kwargs):
     baseline = _write_rescored_run(tmp_path / "base", _bert_run(baseline_bert), base_scores)
-    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(candidate_bert), cand_scores)
+    candidate = _write_rescored_run(tmp_path / "cand", _bert_run(candidate_bert, CHANGED), cand_scores)
     report = _compare(tmp_path, baseline, candidate)
     return build_verdict_record(report, proposal_id="arxiv-2611.02258", stage=stage,
                                 date="2026-12-20", **kwargs)
