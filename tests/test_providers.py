@@ -248,28 +248,35 @@ class TestTokenCountingChatModel:
         assert counter.total_tokens == 150
 
     def test_bind_tools_delegates_and_keeps_counting(self):
-        """MCP tool calling must keep working through the wrapper: bind_tools
-        delegates to the inner model and the returned model still counts."""
-        inner = _FakeChatModel([
-            {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
-        ])
-        counter = _TokenCountingChatModel(inner)
-        bound_calls = {}
+        """MCP tool calling must keep working through the wrapper: a real chat
+        model's bind_tools returns a binding that carries the tools as call
+        kwargs. Calls on the bound model must send them to the inner model and
+        count on the same wrapper."""
+        from langchain_core.language_models.chat_models import BaseChatModel
+        from langchain_core.messages import AIMessage
+        from langchain_core.outputs import ChatGeneration, ChatResult
 
-        class _BoundModel(_FakeChatModel):
+        sent = []
+
+        class _ToolModel(BaseChatModel):
+            @property
+            def _llm_type(self):
+                return "fake"
+
             def bind_tools(self, tools, **kwargs):
-                bound_calls["tools"] = tools
-                return _TokenCountingChatModel(
-                    _FakeChatModel([
-                        {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10},
-                    ])
-                )
+                return self.bind(tools=tools, **kwargs)
 
-        counter._wrapped = _BoundModel([])
-        bound = counter.bind_tools([{"name": "get_retention_policy"}])
+            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+                sent.append(kwargs)
+                usage = {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
+                message = AIMessage(content="ok", usage_metadata=usage)
+                return ChatResult(generations=[ChatGeneration(message=message)])
 
-        assert bound_calls["tools"] == [{"name": "get_retention_policy"}]
-        assert isinstance(bound, _TokenCountingChatModel)
-        bound._generate([])
-        assert bound.input_tokens == 7
-        assert bound.total_tokens == 10
+        counter = _TokenCountingChatModel(_ToolModel())
+        tools = [{"name": "get_retention_policy"}]
+
+        counter.bind_tools(tools).invoke("question")
+
+        assert sent == [{"tools": tools}]
+        assert counter.input_tokens == 7
+        assert counter.total_tokens == 10
