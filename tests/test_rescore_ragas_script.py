@@ -447,3 +447,80 @@ def test_cli_needs_a_corpus_only_for_runs_without_stored_contexts(
 
     assert len(fake.calls) == 1
     assert "--corpus" in _sidecar(bare)["error"]
+
+
+# --------------------------------------------------------------------------
+# --interleave: several runs judged in one mixed queue
+# --------------------------------------------------------------------------
+
+
+def _two_runs(tmp_path):
+    runs = [tmp_path / "base", tmp_path / "cand"]
+    _write_run(runs[0], "cfg", [_sample("q1", "Alpha is first."), _sample("q2", "Beta is second.")])
+    _write_run(runs[1], "cfg", [_sample("q1", "Yes."), _sample("q2", "Insufficient information.")])
+    return runs
+
+
+def test_interleaved_rescore_judges_every_run_within_each_batch(tmp_path, script, corpus, judge):
+    base, cand = _two_runs(tmp_path)
+    fake = FakeEvaluate(SCORES)
+
+    script.rescore_interleaved([str(base), str(cand)], corpus, evaluate=fake, batch_size=2)
+
+    assert [sorted(call) for call in fake.calls] == [
+        ["Alpha is first.", "Yes."], ["Beta is second.", "Insufficient information."],
+    ]
+    assert [row["scores"] for row in _sidecar(base)["per_sample"]] == [SCORES["Alpha is first."], SCORES["Beta is second."]]
+    assert [row["scores"] for row in _sidecar(cand)["per_sample"]] == [SCORES["Yes."], SCORES["Insufficient information."]]
+    assert _sidecar(cand)["evaluator"]["eval_critic_llm"] == "openai:judge"
+
+
+def test_interleaved_rerun_keeps_finished_batches_and_judges_the_rest(tmp_path, script, corpus, judge):
+    base, cand = _two_runs(tmp_path)
+    runs = [str(base), str(cand)]
+    first = FakeEvaluate(SCORES)
+
+    def critic_dies_after_one_batch(**kwargs):
+        if first.calls:
+            return EvaluationResult(metric_means={}, per_sample_scores=[], error="critic down")
+        return first(**kwargs)
+
+    with pytest.raises(script.RetryError, match="critic down"):
+        script.rescore_interleaved(runs, corpus, evaluate=critic_dies_after_one_batch, batch_size=2)
+    assert _sidecar(base)["n_rescored"] == 1
+    retry = FakeEvaluate(SCORES)
+
+    script.rescore_interleaved(runs, corpus, evaluate=retry, batch_size=2)
+
+    # The q1 batch is done; only the q2 batch is left.
+    assert sorted(a for call in retry.calls for a in call) == ["Beta is second.", "Insufficient information."]
+    assert _sidecar(base)["n_rescored"] == 2
+    assert _sidecar(cand)["n_rescored"] == 2
+
+
+def test_interleaved_rescore_refuses_to_mix_judges(tmp_path, script, corpus, judge):
+    base, cand = _two_runs(tmp_path)
+    script.rescore_run(str(base), corpus, evaluate=FakeEvaluate(SCORES))
+    before = _sidecar(base)
+    judge(llm="openai:other-judge")
+    fake = FakeEvaluate(SCORES)
+
+    with pytest.raises(script.RetryError, match="judge"):
+        script.rescore_interleaved([str(base), str(cand)], corpus, evaluate=fake)
+
+    assert _sidecar(base) == before
+    assert _sidecar(cand)["n_rescored"] == 2
+
+
+def test_cli_interleave_judges_all_runs_together(tmp_path, script, corpus, judge, monkeypatch):
+    base, cand = _two_runs(tmp_path)
+    fake = FakeEvaluate(SCORES)
+    monkeypatch.setattr(script, "evaluate_results", fake)
+    monkeypatch.setattr("sys.argv", [
+        "rescore_ragas.py", "--interleave", "--batch-size", "4", "--corpus", str(tmp_path / "corpus"),
+        "--chunk-size", "0", "--chunk-overlap", "0", str(base), str(cand),
+    ])
+
+    assert script.main() == 0
+
+    assert [len(call) for call in fake.calls] == [4]

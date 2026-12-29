@@ -58,6 +58,13 @@ code 1). A retry uses the context source of the recorded scores. Entries written
 before per-sample rows existed cannot be completed and are left alone; use
 ``--out-name`` to rescore such a run into a new file.
 
+``--interleave`` judges all given run dirs in one mixed queue (by sample
+index, runs in random order within an index, ``--batch-size`` samples at a
+time). Use it for runs that will be compared: a judge level that moves over
+hours then hits all of them alike. Put copies of the runs' ``configs/`` into a
+new directory when they already have a rescore. A rerun judges only the missing
+scores.
+
 Critic configuration comes from the environment, exactly like a run
 (``EVAL_CRITIC_LLM``, ``EVAL_CRITIC_OPENAI_COMPAT_BASE_URL``/
 ``EVAL_CRITIC_OPENAI_COMPAT_API_KEY`` etc.).
@@ -76,6 +83,7 @@ import gzip
 import json
 import math
 import os
+import random
 import re
 import sys
 from collections import Counter
@@ -176,6 +184,15 @@ class Corpus:
                 scored.append((score, source))
         scored.sort(key=lambda item: (-item[0], item[1]))
         return [self.docs[src] for _, src in scored[: max(1, top_k)]]
+
+
+def _sample_files(run_dir: str, config_filter: tuple[str, ...] | None):
+    """(config name, samples file) of every config of ``run_dir`` the filter keeps."""
+    suffix = ".samples.json.gz"
+    for path in sorted(glob.glob(os.path.join(run_dir, "configs", f"*{suffix}"))):
+        name = os.path.basename(path)[: -len(suffix)]
+        if not config_filter or any(part in name for part in config_filter):
+            yield name, path
 
 
 def _samples_from(path: str) -> list[dict]:
@@ -425,6 +442,96 @@ def _retry_missing(
     return {**entry, **_entry(per_sample, evaluator)}, problems
 
 
+def rescore_interleaved(
+    run_dirs: list[str],
+    corpus: Corpus | None,
+    *,
+    evaluate=None,
+    config_filter: tuple[str, ...] | None = None,
+    out_name: str = "ragas_rescore.json",
+    batch_size: int = 100,
+    seed: int = 0,
+) -> None:
+    """Rescore several runs in one mixed queue and write each ``<run_dir>/<out_name>``.
+
+    A judge whose level moves over hours would otherwise shift one run against
+    the next. Here the samples are queued by sample index, runs in random order
+    within each index, and judged in batches of ``batch_size``, so every run
+    meets the same judge level. The outputs are rewritten after each batch and a
+    rerun judges only the scores still missing. Raises :class:`RetryError`
+    after all batches when some scores could not be judged or merged.
+    """
+    evaluate = evaluate or evaluate_results
+    evaluator = _current_evaluator()
+    rng = random.Random(seed)
+    outputs: dict[str, dict] = {}
+    units: list[tuple[str, str, list[dict], dict]] = []  # out_path, config, rows, context record
+    queue: list[tuple[int, float, int, dict, list[str], dict]] = []
+    problems: list[str] = []
+    for run_dir in run_dirs:
+        out_path = os.path.join(run_dir, out_name)
+        out = outputs[out_path] = _load_existing(out_path) or {"run_dir": run_dir, "configs": {}}
+        for name, path in _sample_files(run_dir, config_filter):
+            samples = _samples_from(path)
+            existing = out["configs"].get(name)
+            if existing is not None and "error" not in existing:
+                if not existing.get("per_sample"):
+                    problems.append(f"{out_path} {name}: no per-sample rows, cannot be completed")
+                    continue
+                if existing.get("evaluator") != evaluator:
+                    problems.append(f"{out_path} {name}: scored by judge {existing.get('evaluator')}, "
+                                    f"current judge is {evaluator}; not mixing judges")
+                    continue
+            stored = _stored_contexts(samples)
+            if not stored and corpus is None:
+                problems.append(f"{out_path} {name}: run stored no contexts; pass --corpus to rebuild them")
+                continue
+            record = _context_record(stored, corpus)
+            rows = {}
+            if existing is not None and "error" not in existing:
+                if existing.get("contexts") != record:
+                    problems.append(f"{out_path} {name}: scored with contexts {existing.get('contexts')}, "
+                                    f"current is {record}")
+                    continue
+                rows = {row["index"]: {**row} for row in existing["per_sample"]}
+                if any(not 0 <= i < len(samples) or not row_matches_sample(row, samples[i])
+                       for i, row in rows.items()):
+                    problems.append(f"{out_path} {name}: rows do not match the samples of the run")
+                    continue
+            per_sample = [rows.get(i) or _new_row(i, sample) for i, sample in enumerate(samples)]
+            unit = len(units)
+            units.append((out_path, name, per_sample, record))
+            for sample, row in zip(samples, per_sample):
+                if not _missing_metrics(row):
+                    continue
+                if contexts := _contexts(sample, corpus, stored):
+                    queue.append((row["index"], rng.random(), unit, sample, contexts, row))
+                else:
+                    row["category"] = "no_context"
+    queue.sort(key=lambda item: item[:3])
+
+    for start in range(0, len(queue), batch_size):
+        groups: dict[tuple[str, ...], list[tuple[dict, list[str], dict]]] = {}
+        for _, _, _, sample, contexts, row in queue[start:start + batch_size]:
+            groups.setdefault(_missing_metrics(row), []).append((sample, contexts, row))
+        for metrics, usable in groups.items():
+            result = _judge(evaluate, usable, metrics)
+            if error := _judge_error(result, len(usable)):
+                problems.append(f"batch at {start}: {error}")
+                continue
+            for (_, _, row), scores in zip(usable, result.per_sample_scores):
+                new = {m: scores[m] for m in metrics if scores.get(m) is not None}
+                row["scores"] = {**dict.fromkeys(METRICS), **(row["scores"] or {}), **new}
+        for out_path, name, per_sample, record in units:
+            outputs[out_path]["configs"][name] = {**_entry(per_sample, evaluator), "contexts": record}
+        for out_path, out in outputs.items():
+            _write(out, out_path)
+        print(f"[batch] {min(start + batch_size, len(queue))}/{len(queue)} samples judged", flush=True)
+
+    if problems:
+        raise RetryError("not completed: " + "; ".join(problems))
+
+
 def rescore_run(
     run_dir: str,
     corpus: Corpus | None,
@@ -446,10 +553,7 @@ def rescore_run(
     out_path = os.path.join(run_dir, out_name)
     out: dict = _load_existing(out_path) or {"run_dir": run_dir, "configs": {}}
     problems: list[str] = []
-    for path in sorted(glob.glob(os.path.join(run_dir, "configs", "*.samples.json.gz"))):
-        name = os.path.basename(path)[: len(os.path.basename(path)) - len(".samples.json.gz")]
-        if config_filter and not any(part in name for part in config_filter):
-            continue
+    for name, path in _sample_files(run_dir, config_filter):
         existing = out["configs"].get(name)
         if existing is not None and "error" not in existing:
             if not existing.get("per_sample"):
@@ -537,9 +641,24 @@ def main() -> int:
         "--out-name", default="ragas_rescore.json",
         help="output file name inside each run dir (configs already in it are only completed)",
     )
+    parser.add_argument(
+        "--interleave", action="store_true",
+        help="judge all run dirs in one mixed queue; use it for runs that will be compared",
+    )
+    parser.add_argument("--batch-size", type=int, default=100, help="samples per batch with --interleave")
     args = parser.parse_args()
     corpus = Corpus(args.corpus, args.chunk_size, args.chunk_overlap) if args.corpus else None
     config_filter = tuple(p.strip() for p in args.configs.split(",") if p.strip()) or None
+    if args.interleave:
+        try:
+            rescore_interleaved(
+                args.run_dirs, corpus, config_filter=config_filter,
+                out_name=args.out_name, batch_size=args.batch_size,
+            )
+        except RetryError as exc:
+            print(f"[err] {exc}", file=sys.stderr, flush=True)
+            return 1
+        return 0
     exit_code = 0
     for run_dir in args.run_dirs:
         try:
