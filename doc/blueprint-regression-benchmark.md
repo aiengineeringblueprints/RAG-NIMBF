@@ -251,8 +251,25 @@ other, and a metric below the threshold has no drift estimate.
 
 The estimate is as good as the number of identical pairs, which the report
 shows. A candidate that changes (nearly) every answer (e.g. a new generator) has
-too few: the drift is then not measured and nothing protects the verdict from it, so
-rescore such runs in the same session as their reference.
+too few: the drift is then not measured and nothing protects the verdict from it.
+
+Judging the runs one after the other in one session is **not** enough: in the
+reranker repeat the same 368 baseline answers averaged 0.446 in
+`answer_correctness` on 2026-12-28 and 0.563 on 2026-12-29 under the same judge
+name, and the level can move within hours. Judge runs that will be compared in
+one mixed queue instead:
+
+```bash
+python scripts/rescore_ragas.py --interleave <baseline run> <candidate run> [...]
+```
+
+The samples are queued by sample index, the runs in random order within an
+index, and judged `--batch-size` (default 100) samples at a time, so a moving
+judge level hits every run alike. It adds no noise protection: single judgments
+still scatter, which the bootstrap CI covers. Runs that already have a
+`ragas_rescore.json` keep it: copy their `configs/` into a new directory and
+judge the copies. A rerun judges only the missing scores; retried rows are
+mixed only among themselves.
 
 ### Threshold rationale
 
@@ -409,9 +426,8 @@ reranker (`dev` of `niclashart/Enterprise_RAG_Blueprint`).
 
 - Manifest: `experiments/blueprint-regression/candidate-reranker.yaml`
   (baseline + Qwen3-Reranker-0.6B, pool 50, final 12).
-- Run `baseline.yaml` and the candidate in the same session: the Blueprint
-  code changed, and judge scores drift between sessions
-  ([Judge drift](#judge-drift)).
+- Run `baseline.yaml` again with the candidate (the Blueprint code changed)
+  and judge both with `--interleave` ([Judge drift](#judge-drift)).
 - Per question: `reranker_active`, `reranker_fallback`, `reranker_seconds`,
   pool and final size. Before comparing, check that every candidate question
   has `reranker_active: true`; a fallback answers from the retrieval order.
