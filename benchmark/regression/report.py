@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from benchmark.regression.compare import gap_reason
+from benchmark.regression.metrics import MIN_DRIFT_PAIRS
 
 
 def _fmt(value: Any, digits: int = 4) -> str:
@@ -35,7 +36,10 @@ def _drift_lines(comparison: Mapping[str, Any]) -> list[str]:
     lines = ["Judge drift:"]
     for name, info in drift.items():
         if info["drift"] is None:
-            lines.append(f"- `{name}`: not measured (no pair with identical judge input)")
+            lines.append(
+                f"- `{name}`: not estimated ({info['identical']} pairs with identical "
+                f"judge input, {MIN_DRIFT_PAIRS} needed)"
+            )
             continue
         corrected = comparison["metrics"][name]["drift_corrected"]
         low, high = corrected["ci95"]
