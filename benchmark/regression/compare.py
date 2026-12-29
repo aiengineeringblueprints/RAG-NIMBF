@@ -11,6 +11,7 @@ import numpy as np
 
 from benchmark.regression.criteria import RegressionCriteria, as_criteria
 from benchmark.regression.metrics import (
+    MIN_DRIFT_PAIRS,
     LOWER_IS_BETTER,
     RAGAS_METRICS,
     coverage_threshold,
@@ -313,10 +314,10 @@ def compare_runs(
     empty answer in either run are not judgeable and stay out of it.
 
     RAGAS scores drift between judging sessions. A pair with identical judge
-    input gets one judgment (the reference run's score for both), and the mean
-    difference the judge gave such pairs is the run's ``judge_drift``. The
-    verdict holds only if it is the same with and without that drift subtracted
-    from the other pairs.
+    input gets one judgment (the reference run's score for both). From
+    ``MIN_DRIFT_PAIRS`` such pairs on, the mean difference the judge gave them
+    is the run's ``judge_drift``, and the verdict holds only if it is the same
+    with and without that drift subtracted from the other pairs.
     """
     criteria = as_criteria(criteria)
     base_keys, cand_keys = sample_keys(baseline), sample_keys(candidate)
@@ -376,7 +377,7 @@ def compare_runs(
             continue
         same = [_identical_input(base_results[key], cand_results[key], name) for key in keys]
         differences = [c - b for (b, c, _), identical in zip(triples, same) if identical]
-        drift = float(np.mean(differences)) if differences else None
+        drift = float(np.mean(differences)) if len(differences) >= MIN_DRIFT_PAIRS else None
         judge_drift[name] = {"identical": len(differences), "drift": drift}
         shared = [(b, b if identical else c, q) for (b, c, q), identical in zip(triples, same)]
         without_drift = [

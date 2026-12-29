@@ -44,6 +44,11 @@ RUN_SELECTED_RATES = ("false_miss_rate", "abstention_precision")
 RAGAS_METRICS = frozenset({"answer_correctness", "faithfulness"})
 MIN_RAGAS_COVERAGE = 0.95
 
+# Judge drift between sessions is estimated on pairs with identical judge input.
+# Single judgments scatter too much for a handful of pairs to say anything about
+# the drift of a session (#161).
+MIN_DRIFT_PAIRS = 30
+
 # Per-sample metrics where a lower value is better; every other metric is
 # higher-is-better.
 LOWER_IS_BETTER = frozenset(

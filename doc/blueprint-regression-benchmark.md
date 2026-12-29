@@ -241,15 +241,17 @@ other, and a metric below the threshold has no drift estimate.
   for `answer_correctness`, and the same answer and recorded contexts for
   `faithfulness` (question and reference are equal for every pair). Pairs
   without recorded contexts never count as identical for `faithfulness`.
-- The mean difference the judge gave these identical pairs is the measured
-  drift (`judge_drift` in `comparison.json`: `identical`, `drift`).
+- From 30 identical pairs on (`MIN_DRIFT_PAIRS`), the mean difference the judge
+  gave them is the measured drift (`judge_drift` in `comparison.json`:
+  `identical`, `drift`). Below that, `drift` is `null`: single judgments scatter
+  too much for a few pairs to describe a whole session.
 - The drift is then also subtracted from the other pairs
   (`drift_corrected` per metric). A verdict holds only if it is the same with
   and without this; otherwise it is `inconclusive` and the reasons say why.
 
 The estimate is as good as the number of identical pairs, which the report
-shows. A candidate that changes every answer (e.g. a new generator) has none:
-the drift is then not measured and nothing protects the verdict from it, so
+shows. A candidate that changes (nearly) every answer (e.g. a new generator) has
+too few: the drift is then not measured and nothing protects the verdict from it, so
 rescore such runs in the same session as their reference.
 
 ### Threshold rationale

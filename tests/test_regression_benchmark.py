@@ -831,24 +831,24 @@ _AC_CRITERIA = {"primary": ["answer_correctness"], "min_improvement": 0.03, "n_b
 
 
 def test_identical_answers_share_one_judgment():
-    answers = ["Restart it."] * 10
+    answers = ["Restart it."] * 30
     report = compare_runs(
-        _judged(answers, [0.50] * 10), _judged(answers, [0.55] * 10), criteria=_AC_CRITERIA
+        _judged(answers, [0.50] * 30), _judged(answers, [0.55] * 30), criteria=_AC_CRITERIA
     )
 
     assert report["metrics"]["answer_correctness"]["delta"] == 0.0
-    assert report["judge_drift"]["answer_correctness"] == {"identical": 10, "drift": pytest.approx(0.05)}
+    assert report["judge_drift"]["answer_correctness"] == {"identical": 30, "drift": pytest.approx(0.05)}
     assert report["verdict"]["decision"] == "inconclusive"
 
 
 def test_accept_needs_to_survive_the_judge_drift():
-    # Six answers unchanged and scored 0.10 higher in the candidate session,
-    # four changed ones scored 0.19 higher: +0.076 as scored, +0.036 corrected.
-    old = ["same"] * 6 + ["old"] * 4
-    new = ["same"] * 6 + ["new"] * 4
+    # Six in ten answers unchanged and scored 0.10 higher in the candidate session,
+    # the changed ones scored 0.19 higher: +0.076 as scored, +0.036 corrected.
+    old = ["same"] * 30 + ["old"] * 20
+    new = ["same"] * 30 + ["new"] * 20
     report = compare_runs(
-        _judged(old, [0.40] * 10),
-        _judged(new, [0.50] * 6 + [0.59] * 4),
+        _judged(old, [0.40] * 50),
+        _judged(new, [0.50] * 30 + [0.59] * 20),
         criteria=_AC_CRITERIA,
     )
 
@@ -859,17 +859,36 @@ def test_accept_needs_to_survive_the_judge_drift():
 
 
 def test_accept_that_rests_on_the_judge_drift_is_inconclusive():
-    old = ["same"] * 6 + ["old"] * 4
-    new = ["same"] * 6 + ["new"] * 4
+    old = ["same"] * 30 + ["old"] * 20
+    new = ["same"] * 30 + ["new"] * 20
     report = compare_runs(
-        _judged(old, [0.40] * 10),
-        _judged(new, [0.55] * 6 + [0.59] * 4),
+        _judged(old, [0.40] * 50),
+        _judged(new, [0.55] * 30 + [0.59] * 20),
         criteria=_AC_CRITERIA,
     )
 
     assert report["metrics"]["answer_correctness"]["delta"] == pytest.approx(0.076)
     assert report["verdict"]["decision"] == "inconclusive"
     assert any("judge drift" in reason for reason in report["verdict"]["reasons"])
+
+
+def test_too_few_identical_pairs_give_no_drift_estimate():
+    # 29 unchanged answers scored 0.35 higher would sink the 21 changed ones,
+    # but so few pairs say nothing about the drift of a whole session.
+    report = compare_runs(
+        _judged(["same"] * 29 + ["old"] * 21, [0.40] * 50),
+        _judged(["same"] * 29 + ["new"] * 21, [0.75] * 29 + [0.50] * 21),
+        criteria=_AC_CRITERIA,
+    )
+
+    assert report["judge_drift"]["answer_correctness"] == {"identical": 29, "drift": None}
+    assert "drift_corrected" not in report["metrics"]["answer_correctness"]
+    assert report["metrics"]["answer_correctness"]["delta"] == pytest.approx(0.042)
+    assert report["verdict"]["decision"] == "accept"
+    text = render_report({
+        "split": "dev", "runs": {}, "summaries": {}, "comparisons": {"baseline": report},
+    })
+    assert "not estimated (29 pairs with identical judge input, 30 needed)" in text
 
 
 def test_faithfulness_shares_a_judgment_only_on_the_same_contexts():
@@ -890,18 +909,18 @@ def test_faithfulness_shares_a_judgment_only_on_the_same_contexts():
 
 
 def test_report_shows_the_judge_drift_and_the_corrected_delta():
-    old = ["same"] * 6 + ["old"] * 4
-    new = ["same"] * 6 + ["new"] * 4
+    old = ["same"] * 30 + ["old"] * 20
+    new = ["same"] * 30 + ["new"] * 20
     comparison = compare_runs(
-        _judged(old, [0.40] * 10),
-        _judged(new, [0.55] * 6 + [0.59] * 4),
+        _judged(old, [0.40] * 50),
+        _judged(new, [0.55] * 30 + [0.59] * 20),
         criteria=_AC_CRITERIA,
     )
     report = render_report({
         "split": "dev", "runs": {}, "summaries": {}, "comparisons": {"baseline": comparison},
     })
 
-    assert "`answer_correctness`: 6 pairs with identical judge input, scored +0.1500 apart" in report
+    assert "`answer_correctness`: 30 pairs with identical judge input, scored +0.1500 apart" in report
     assert "delta without drift +0.0160" in report
 
 
