@@ -367,6 +367,15 @@ def _new_row(index: int, sample: dict) -> dict:
     }
 
 
+def _take_scores(usable: list[tuple[dict, list[str], dict]], metrics: tuple[str, ...], result) -> None:
+    """Add the valid scores of one judge call to the rows; recorded ones stay."""
+    for (sample, _, row), scores in zip(usable, result.per_sample_scores):
+        if row["category"] == "no_context":  # its context could be rebuilt this time
+            row["category"] = classify_answer(sample.get("answer"))
+        new = {m: scores[m] for m in metrics if scores.get(m) is not None}
+        row["scores"] = {**dict.fromkeys(METRICS), **(row["scores"] or {}), **new}
+
+
 def _entry(per_sample: list[dict], evaluator: dict[str, str]) -> dict:
     """Output entry of one config, with all aggregates derived from its rows."""
     scored = [row["scores"] for row in per_sample if row["scores"] is not None]
@@ -434,11 +443,7 @@ def _retry_missing(
         if error := _judge_error(result, len(usable)):
             problems.append(error)
             continue
-        for (sample, _, row), scores in zip(usable, result.per_sample_scores):
-            if row["category"] == "no_context":
-                row["category"] = classify_answer(sample.get("answer"))
-            new = {m: scores[m] for m in metrics if scores.get(m) is not None}
-            row["scores"] = {**dict.fromkeys(METRICS), **(row["scores"] or {}), **new}
+        _take_scores(usable, metrics, result)
     return {**entry, **_entry(per_sample, evaluator)}, problems
 
 
@@ -510,6 +515,13 @@ def rescore_interleaved(
                     row["category"] = "no_context"
     queue.sort(key=lambda item: item[:3])
 
+    def persist() -> None:
+        for out_path, name, per_sample, record in units:
+            outputs[out_path]["configs"][name] = {**_entry(per_sample, evaluator), "contexts": record}
+        for out_path, out in outputs.items():
+            _write(out, out_path)
+
+    persist()  # also records runs that have nothing to judge
     for start in range(0, len(queue), batch_size):
         groups: dict[tuple[str, ...], list[tuple[dict, list[str], dict]]] = {}
         for _, _, _, sample, contexts, row in queue[start:start + batch_size]:
@@ -519,13 +531,8 @@ def rescore_interleaved(
             if error := _judge_error(result, len(usable)):
                 problems.append(f"batch at {start}: {error}")
                 continue
-            for (_, _, row), scores in zip(usable, result.per_sample_scores):
-                new = {m: scores[m] for m in metrics if scores.get(m) is not None}
-                row["scores"] = {**dict.fromkeys(METRICS), **(row["scores"] or {}), **new}
-        for out_path, name, per_sample, record in units:
-            outputs[out_path]["configs"][name] = {**_entry(per_sample, evaluator), "contexts": record}
-        for out_path, out in outputs.items():
-            _write(out, out_path)
+            _take_scores(usable, metrics, result)
+        persist()
         print(f"[batch] {min(start + batch_size, len(queue))}/{len(queue)} samples judged", flush=True)
 
     if problems:

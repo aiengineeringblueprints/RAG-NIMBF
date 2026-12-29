@@ -524,3 +524,28 @@ def test_cli_interleave_judges_all_runs_together(tmp_path, script, corpus, judge
     assert script.main() == 0
 
     assert [len(call) for call in fake.calls] == [4]
+
+
+def test_interleaved_rerun_restores_the_category_of_a_row_that_got_its_context(tmp_path, script, corpus, judge):
+    # The second sample gives the first pass something to judge, so it leaves a sidecar.
+    _write_run(tmp_path, "cfg", [_sample("q1", "Yes.", source="doc-c.md"), _sample("q2", "Alpha is first.")])
+    script.rescore_interleaved([str(tmp_path)], corpus, evaluate=FakeEvaluate(SCORES))
+    assert _sidecar(tmp_path)["answer_categories"]["no_context"] == 1
+    corpus.docs["doc-c.md"] = "Gamma document."
+
+    script.rescore_interleaved([str(tmp_path)], corpus, evaluate=FakeEvaluate(SCORES))
+
+    cfg = _sidecar(tmp_path)
+    assert cfg["answer_categories"] == {"answered": 2, "refusal": 0, "empty": 0, "no_context": 0}
+    assert cfg["metric_means_answered"]["faithfulness"] == pytest.approx(0.7)
+
+
+def test_interleaved_rescore_records_runs_with_nothing_to_judge(tmp_path, script, corpus, judge):
+    _write_run(tmp_path, "cfg", [_sample("q1", " "), _sample("q2", "Yes.", source="never.md")])
+    fake = FakeEvaluate(SCORES)
+
+    script.rescore_interleaved([str(tmp_path)], corpus, evaluate=fake)
+
+    assert fake.calls == []
+    assert _sidecar(tmp_path)["n_rescored"] == 0
+    assert _sidecar(tmp_path)["answer_categories"] == {"answered": 0, "refusal": 0, "empty": 1, "no_context": 1}
