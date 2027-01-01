@@ -1,0 +1,43 @@
+# Presentation evidence run (13 Jan 2027). Copy of
+# experiments/blueprint-regression/baseline.yaml with RAGAS moved to a joint
+# rescore, so that all compared runs are judged in one session.
+experiment_name: presentation-blueprint-baseline-holdout
+
+dataset:
+  name: jsonl
+  subset: null
+  path: datasets/blueprint_regression/v1/holdout.jsonl
+  sample_size: 200
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: similarity
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_enabled: false
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_index_corpus: true
+  enterprise_rag_mcp_query_refinement: true
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_enabled: false
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_top_k: [12]
+  chunking_strategies: [recursive]
+  chunk_sizes: [1000]
+  chunk_overlaps: [200]
+  prompt_templates: [concise]
+  reranker_models: [null]

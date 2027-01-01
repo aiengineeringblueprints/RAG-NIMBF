@@ -263,6 +263,10 @@ one mixed queue instead:
 python scripts/rescore_ragas.py --interleave <baseline run> <candidate run> [...]
 ```
 
+This changes verdicts: a refinement-off candidate accepted with +0.083 after
+sequential judging had +0.017 when judged mixed
+([results](changes/2027-01-01-mixed-rejudge-results.md)).
+
 The samples are queued by sample index, the runs in random order within an
 index, and judged `--batch-size` (default 100) samples at a time, so a moving
 judge level hits every run alike. It adds no noise protection: single judgments

@@ -1,0 +1,48 @@
+# Presentation evidence run (13 Jan 2027). Copy of
+# experiments/enterprise-rag-mcp-trust.yaml with: MCP off vs. on (context)
+# only, no RAGAS. Needs the trust MCP server config in MCP_CONFIG_FILE.
+experiment_name: presentation-mcp-trust-210
+
+dataset:
+  name: jsonl-shared
+  subset: null
+  path: datasets/blueprint_mcp_host/questions_trust.jsonl
+  corpus_path: datasets/blueprint_mcp_host/corpus
+  sample_size: 210
+
+settings:
+  rag_system_adapter: enterprise_rag_mcp
+  rag_adapter_accepts: "chunker,embedder"
+  benchmark_stage: all
+  ragas_enabled: false
+  custom_metrics_enabled: false
+  retrieval_mode: retrieval
+  # Pinned: the machine-local .env may carry mmr, which the Blueprint rejects.
+  retrieval_strategy: similarity
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  dataset_question_field: question
+  dataset_ground_truth_field: ground_truth
+  generation_temperature: 0
+  enterprise_rag_mcp_transport: inprocess
+  enterprise_rag_mcp_apply_settings: true
+  enterprise_rag_mcp_query_refinement: true
+  enterprise_rag_mcp_guardrails: true
+  enterprise_rag_mcp_roles: General
+  enterprise_rag_mcp_subject: benchmark
+  enterprise_rag_mcp_prompt_key: rag_source
+  enterprise_rag_mcp_timeout_seconds: 120
+  enterprise_rag_mcp_index_corpus: true
+
+matrix:
+  enterprise_rag_mcp_enabled: [false, true]
+  enterprise_rag_mcp_retrieval: [context]
+  llm_models: [openai:nvidia/Qwen3.6-35B-A3B-NVFP4]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_top_k: [5]
+  chunking_strategies: [recursive]
+  chunk_sizes: [512]
+  chunk_overlaps: [64]
+  prompt_templates: [concise]  # unused: the Blueprint uses its own prompts
+  reranker_models: [null]

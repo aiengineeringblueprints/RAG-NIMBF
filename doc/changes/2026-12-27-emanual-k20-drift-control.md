@@ -2,6 +2,10 @@
 
 Date: 2026-12-27
 
+> **Superseded in part (2027-01-01):** judged mixed, top-k 20 vs. 10 differs by
+> only -0.008 (-0.025..0.009); the correctness loss below is not confirmed. See
+> [the mixed rejudge](2027-01-01-mixed-rejudge-results.md).
+
 ## Summary
 The EManual cell `cs3072/co64`, top-k 20 (`transfer-emanual-confirm`) has been
 rescored with the pinned critic. Its `answer_correctness` is lower than that of

@@ -36,6 +36,5 @@ on judge drift; rejudge them mixed before quoting a quality delta.
 | verdict | reject (latency) | reject (latency) |
 
 ## Follow-ups
-- Record the mixed rejudge of the four reranker runs and the holdout pair
-  (running on the Spark).
+- Mixed rejudge results: [2027-01-01](2027-01-01-mixed-rejudge-results.md).
 - Latencies were measured on a shared machine; re-measure on a free one.
