@@ -1,0 +1,36 @@
+# Presentation evidence run (13 Jan 2027). Copy of
+# experiments/blueprint-regression/screening-baseline.yaml (internal pipeline)
+# with two prompt templates. The Blueprint has no answer_partial template.
+experiment_name: presentation-prompt-techqa-500
+
+dataset:
+  name: jsonl
+  subset: null
+  path: datasets/blueprint_regression/v1/dev.jsonl
+  sample_size: 500
+
+settings:
+  rag_system_adapter: internal
+  benchmark_stage: all
+  retrieval_mode: retrieval
+  retrieval_strategy: similarity
+  retrieval_fetch_k: 50
+  retrieval_multihop: false
+  retrieval_use_hyde: false
+  generation_temperature: 0
+  eval_critic_llm: openai:deepseek-v4-flash
+  eval_critic_embedding: ollama:nomic-embed-text:latest
+  ragas_enabled: false             # judged afterwards, both cells in one session
+  custom_metrics_enabled: true
+  custom_retrieval_metrics_mode: gold_doc
+  mlflow_tracing_enabled: true
+
+matrix:
+  llm_models: [openai:qwen3.8-27b]
+  embedding_models: [nomic-embed-text:latest]
+  retrieval_top_k: [12]
+  chunking_strategies: [recursive]
+  chunk_sizes: [1000]
+  chunk_overlaps: [200]
+  prompt_templates: [concise, answer_partial]
+  reranker_models: [null]
