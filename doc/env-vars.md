@@ -132,7 +132,7 @@ Details: [mcp-host-benchmarking.md](mcp-host-benchmarking.md),
 
 | Variable | Description |
 | --- | --- |
-| `EMBEDDING_MODELS` | Comma-separated embedding models for the internal pipeline; defaults to `nomic-embed-text:latest`. |
+| `EMBEDDING_MODELS` | Comma-separated embedding models for the internal pipeline; defaults to `nomic-embed-text:latest`. Names without a prefix or with `ollama:` use Ollama; `huggingface:<repo>` loads the model locally through Hugging Face (also valid in manifest `embedding_models`). |
 | `EMBEDDING_OLLAMA_BASE_URL` | Ollama host for embeddings; falls back to `OLLAMA_BASE_URL`. |
 | `EMBEDDING_OLLAMA_API_KEY` | API key for the embedding Ollama host; falls back to `OLLAMA_API_KEY`. |
 | `EMBEDDING_MAX_TEXT_CHARS` | Character cap applied to every Ollama embedding input; defaults to `6000` (tuned for `nomic-embed-text`'s 2048-token context). Raise it for long-context models such as `bge-m3`. Longer inputs are truncated and a warning is logged once per process. Env-only for now; a `BenchmarkConfig` field is tracked in issue #34. |

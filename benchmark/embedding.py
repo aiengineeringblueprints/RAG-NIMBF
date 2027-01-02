@@ -242,7 +242,7 @@ def get_embedding_model(
     Parameters
     ----------
     model_name:
-        Model identifier understood by the backend.
+        Model identifier, with or without the matching ``provider:`` prefix.
     base_url:
         Server base URL (used by Ollama; ignored by HuggingFace).
     api_key:
@@ -250,6 +250,9 @@ def get_embedding_model(
     provider:
         ``"ollama"`` or ``"huggingface"``.
     """
+    # ``config.embedding_model`` keeps its prefix (run names, cache keys);
+    # the backends only understand the bare name.
+    model_name = model_name.removeprefix(f"{provider}:")
     if provider == "ollama":
         kwargs: dict = {"model": model_name, "base_url": base_url}
         if api_key:

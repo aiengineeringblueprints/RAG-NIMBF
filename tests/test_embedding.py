@@ -21,6 +21,12 @@ class TestGetEmbeddingModel:
         model = get_embedding_model("nomic-embed-text:latest", "http://localhost:11434")
         assert model.model == "nomic-embed-text:latest"
 
+    def test_strips_provider_prefix_from_model_name(self):
+        model = get_embedding_model(
+            "ollama:nomic-embed-text:latest", "http://localhost:11434"
+        )
+        assert model.model == "nomic-embed-text:latest"
+
     def test_passes_base_url(self):
         model = get_embedding_model("nomic-embed-text:latest", "http://server:11434")
         assert model.base_url == "http://server:11434"
@@ -319,6 +325,13 @@ class TestGetEmbeddingModelHuggingFace:
             provider="huggingface",
         )
         mock_hf_cls.assert_called_once_with(model_name="BAAI/bge-small-en-v1.5")
+
+    @patch("langchain_huggingface.HuggingFaceEmbeddings")
+    def test_strips_provider_prefix_from_repo_id(self, mock_hf_cls):
+        get_embedding_model(
+            "huggingface:minishlab/blink-8M", "", provider="huggingface",
+        )
+        mock_hf_cls.assert_called_once_with(model_name="minishlab/blink-8M")
 
     def test_unknown_provider_raises(self):
         with pytest.raises(ValueError, match="Unknown embedding provider 'openai'"):
