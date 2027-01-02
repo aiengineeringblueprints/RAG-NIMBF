@@ -12,6 +12,11 @@ Each distinct (question, answer) pair is judged once. With ``cache_path`` the
 verdicts are appended to a JSONL file as they arrive, so an interrupted run
 resumes without repeating critic calls; unparseable verdicts are not cached and
 are retried next time.
+
+:func:`judge_declines` re-judges only the ``expected_behavior: decline`` samples
+with a :data:`~benchmark.answer_match.DeclineJudge`, replacing the phrase list
+while keeping the ``forbidden_patterns`` rule of
+:func:`~benchmark.answer_match.score_answer`. It needs its own cache file.
 """
 
 from __future__ import annotations
@@ -19,10 +24,11 @@ from __future__ import annotations
 import json
 import threading
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from benchmark.answer_match import AnswerJudge
+from benchmark.answer_match import AnswerJudge, DeclineJudge, score_answer
 from benchmark.reporting.exports import load_json_report
 from benchmark.reporting.retrieval_by_category import ALL, variant_label
 
@@ -67,18 +73,17 @@ def _load_cache(path: Path | None) -> dict[tuple[str, str], str]:
 
 def _judge_pairs(
     pairs: list[tuple[str, str]],
-    dataset: dict,
-    judge: AnswerJudge,
     cache_path: Path | None,
     max_workers: int,
-) -> dict[tuple[str, str], str | None]:
-    verdicts: dict[tuple[str, str], str | None] = dict(_load_cache(cache_path))
+    call: Callable[[str, str], object],
+) -> dict[tuple[str, str], object]:
+    verdicts: dict[tuple[str, str], object] = dict(_load_cache(cache_path))
     pending = [pair for pair in pairs if pair not in verdicts]
     lock = threading.Lock()
 
     def run(pair: tuple[str, str]) -> None:
         question, answer = pair
-        verdict = judge(question, dataset[question]["reference"], answer)
+        verdict = call(question, answer)
         with lock:
             verdicts[pair] = verdict
             if verdict is not None and cache_path is not None:
@@ -107,7 +112,9 @@ def judge_runs(
             if sample["question"] not in dataset:
                 raise ValueError(f"Question not in dataset: {sample['question'][:80]!r}")
             pairs[(sample["question"], str(sample.get("answer") or ""))] = None
-    verdicts = _judge_pairs(list(pairs), dataset, judge, cache_path, max_workers)
+    verdicts = _judge_pairs(
+        list(pairs), cache_path, max_workers,
+        lambda question, answer: judge(question, dataset[question]["reference"], answer))
 
     rows: list[dict] = []
     for config_name, samples in results:
@@ -149,3 +156,80 @@ def _rows_for_config(config_name: str, samples: list[dict], dataset: dict, verdi
             row[key] = sum(values) / len(values) if values else None
         rows.append(row)
     return rows
+
+
+def _load_metadata(path: Path) -> dict[str, dict]:
+    rows = (json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip())
+    return {row["question"]: row.get("metadata") or {} for row in rows}
+
+
+def judge_declines(
+    run_dirs: list[Path],
+    dataset_path: Path,
+    judge: DeclineJudge,
+    category_field: str = "category",
+    cache_path: Path | None = None,
+    max_workers: int = 1,
+) -> list[dict]:
+    """Stored and re-judged ``answer_match`` per (config, category) plus an ``ALL`` row.
+
+    Only decline samples are judged; all others keep their stored value. Where
+    the judge gives no verdict, the phrase list decides and ``judged`` stays
+    below ``decline_samples``.
+    """
+    metadata = _load_metadata(dataset_path)
+    results = _load_results(run_dirs)
+    pairs: dict[tuple[str, str], None] = {}
+    for _, samples in results:
+        for sample in samples:
+            question = sample["question"]
+            if question not in metadata:
+                raise ValueError(f"Question not in dataset: {question[:80]!r}")
+            if metadata[question].get("expected_behavior") == "decline":
+                pairs[(question, str(sample.get("answer") or ""))] = None
+    verdicts = _judge_pairs(
+        list(pairs), cache_path, max_workers, lambda question, answer: judge(question, answer))
+
+    rows: list[dict] = []
+    for config_name, samples in results:
+        rows.extend(_decline_rows(config_name, samples, metadata, verdicts, category_field))
+    return rows
+
+
+def _decline_rows(
+    config_name: str, samples: list[dict], metadata: dict, verdicts: dict, category_field: str,
+) -> list[dict]:
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for sample in samples:
+        question, answer = sample["question"], str(sample.get("answer") or "")
+        labels = metadata[question]
+        scored: dict = {"match": (sample.get("adapter_diagnostics") or {}).get("answer_match")}
+        scored["rejudged"] = scored["match"]
+        if labels.get("expected_behavior") == "decline":
+            verdict = verdicts.get((question, answer))
+            rescored = score_answer(answer, labels, judge=lambda *_: verdict, question=question)
+            scored.update(decline=True, judged=verdict is not None,
+                          rejudged=rescored["answer_match"],
+                          forbidden=rescored.get("forbidden_match"))
+        category = str(labels.get(category_field) or labels.get("category") or "unknown")
+        groups[category].append(scored)
+        groups[ALL].append(scored)
+
+    def mean(group: list[dict], key: str) -> float | None:
+        values = [s[key] for s in group if s.get(key) is not None]
+        return sum(values) / len(values) if values else None
+
+    return [
+        {
+            "variant": variant_label(config_name),
+            "config_name": config_name,
+            "category": category,
+            "n": len(group),
+            "decline_samples": sum(1 for s in group if s.get("decline")),
+            "judged": sum(1 for s in group if s.get("judged")),
+            "answer_match": mean(group, "match"),
+            "answer_match_judged": mean(group, "rejudged"),
+            "forbidden_match": mean(group, "forbidden"),
+        }
+        for category, group in sorted(groups.items(), key=lambda item: (item[0] == ALL, item[0]))
+    ]

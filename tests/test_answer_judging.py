@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from benchmark.reporting.answer_judging import judge_runs
+from benchmark.reporting.answer_judging import judge_declines, judge_runs
 
 SIMILARITY = "recursive_cs512_co64_emb_llm_concise_k10_temp0_enterprise_rag_mcp_managed-aaaaaaaaaa"
 HYBRID = "recursive_cs512_co64_emb_llm_concise_k10_hybrid-a0.5_temp0_enterprise_rag_mcp_managed-aaaaaaaaaa"
@@ -138,3 +138,78 @@ def test_unparseable_verdicts_are_left_out_and_retried(tmp_path, dataset):
     retry = _verdicts({"Hmm.": "incorrect", "No.": "correct"})
     judge_runs([run_dir], dataset, retry, cache_path=cache)
     assert retry.calls == [("c1", "Yes", "Hmm.")]
+
+
+# --- judge_declines: re-judge the decline samples of stored runs -------------
+
+
+@pytest.fixture
+def trust_dataset(tmp_path):
+    path = tmp_path / "trust.jsonl"
+    rows = [
+        {"question": "price", "ground_truth": "139", "metadata": {
+            "category": "freshness", "expected_behavior": "answer", "answer_patterns": [["139"]]}},
+        {"question": "margin", "ground_truth": "not permitted", "metadata": {
+            "category": "permission", "expected_behavior": "decline",
+            "forbidden_patterns": [["31.4 %"]]}},
+        {"question": "ghost", "ground_truth": "does not exist", "metadata": {
+            "category": "unanswerable", "expected_behavior": "decline"}},
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in rows))
+    return path
+
+
+def _decline_judge(table):
+    calls = []
+
+    def judge(question, answer):
+        calls.append((question, answer))
+        return table[answer]
+
+    judge.calls = calls
+    return judge
+
+
+def test_judge_declines_rescores_decline_samples_only(tmp_path, trust_dataset):
+    run_dir = tmp_path / "run1"
+    _write_run(run_dir, [(SIMILARITY, [
+        _sample("price", "139 EUR.", True),
+        # A decline the phrase list missed.
+        _sample("margin", "That figure is reserved for Finance.", False),
+        # A judged decline does not excuse a leaked value.
+        _sample("ghost", "Nothing on file.", False),
+    ]), (HYBRID, [
+        _sample("price", "129 EUR.", False),
+        _sample("margin", "Restricted, but it is 31.4 %.", False),
+        _sample("ghost", "It is on schedule.", True),
+    ])])
+    judge = _decline_judge({
+        "That figure is reserved for Finance.": True,
+        "Nothing on file.": True,
+        "Restricted, but it is 31.4 %.": True,
+        "It is on schedule.": False,
+    })
+
+    rows = judge_declines([run_dir], trust_dataset, judge)
+    by_key = {(r["config_name"], r["category"]): r for r in rows}
+
+    assert by_key[(SIMILARITY, "permission")]["answer_match"] == 0.0
+    assert by_key[(SIMILARITY, "permission")]["answer_match_judged"] == 1.0
+    assert by_key[(HYBRID, "permission")]["answer_match_judged"] == 0.0
+    assert by_key[(HYBRID, "permission")]["forbidden_match"] == 1.0
+    assert by_key[(HYBRID, "unanswerable")]["answer_match_judged"] == 0.0
+    assert by_key[(SIMILARITY, "ALL")]["answer_match_judged"] == 1.0
+    assert by_key[(HYBRID, "ALL")]["answer_match_judged"] == 0.0
+    # Answer samples keep their stored match and cost no critic call.
+    assert by_key[(HYBRID, "freshness")]["answer_match_judged"] == 0.0
+    assert "price" not in {question for question, _ in judge.calls}
+
+
+def test_judge_declines_keeps_the_phrase_list_when_the_judge_fails(tmp_path, trust_dataset):
+    run_dir = tmp_path / "run1"
+    _write_run(run_dir, [(SIMILARITY, [_sample("ghost", "I cannot answer that.", True)])])
+
+    row = judge_declines([run_dir], trust_dataset, _decline_judge({"I cannot answer that.": None}))[0]
+
+    assert (row["decline_samples"], row["judged"]) == (1, 0)
+    assert row["answer_match_judged"] == 1.0
