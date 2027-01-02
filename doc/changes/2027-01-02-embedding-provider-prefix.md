@@ -14,7 +14,8 @@ forwarded it the same way.
 
 ## Behaviour changes and migration
 `huggingface:` and `ollama:` prefixed embedding models now load. Unprefixed
-names behave as before. No manifest changes needed.
+names behave as before. No manifest changes needed. Accepted names are
+documented under `EMBEDDING_MODELS` in `doc/env-vars.md`.
 
 ## Verification
 Two regression tests in `tests/test_embedding.py` assert the model name that
