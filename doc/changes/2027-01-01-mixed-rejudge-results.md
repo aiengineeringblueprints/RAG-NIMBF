@@ -90,7 +90,8 @@ unanswerable rightly refused 116→26, 27, 21 of 117).
   `freshness` 0 → 35 of 50, `permission` and `unanswerable` 50 → 38 of 50 each,
   `robustness` 36 → 40 of 60. The decline detection is a phrase list and missed
   a real decline, so the `permission` and `unanswerable` numbers are **not**
-  reliable enough to present.
+  reliable enough to present. Re-judged on
+  [2027-01-02](2027-01-02-rejudge-declines.md): 136 → 192.
 
 ## Behaviour changes and migration
 None. Sequentially judged RAGAS deltas in earlier records should not be quoted
