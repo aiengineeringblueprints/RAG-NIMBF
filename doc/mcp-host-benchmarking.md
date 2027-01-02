@@ -118,6 +118,12 @@ samples its verdict replaces the phrase list; an unparseable or failed judge
 call falls back to the phrase list. Report `decline_judge_agreement_rate`
 when you rely on the phrase list alone.
 
+To re-judge the declines of a finished run that used the phrase list only, run
+`python scripts/judge_answers.py <run dir> --declines --dataset <jsonl> --cache <jsonl>`.
+It reads the stored answers and reports `answer_match` before and after.
+The phrase list can miss many declines: on the trust set it scored 151 of 210,
+the judge 192 (see `changes/2027-01-02-rejudge-declines.md`).
+
 ### Tool-selection labels
 
 Put the tools a correct answer needs in the sample metadata:
