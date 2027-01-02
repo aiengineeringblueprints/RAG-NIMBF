@@ -20,7 +20,7 @@ names behave as before. No manifest changes needed.
 Two regression tests in `tests/test_embedding.py` assert the model name that
 reaches `HuggingFaceEmbeddings` and the Ollama class; both failed before the
 fix. Loading `huggingface:minishlab/blink-8M` through the factory was checked
-against the real model.
+against the real model. Full test suite: 1551 passed.
 
 ## Follow-ups
 None.
